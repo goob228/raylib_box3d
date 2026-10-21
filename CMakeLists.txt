@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.11)
 
-project(games)
+project(games VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 17)
 
@@ -19,7 +19,8 @@ set(RAYLIB_SOURCE
 
 file(GLOB_RECURSE TEMPLATE_SOURCE CONFIGURE_DEPENDS "template/*.c")
 
-add_executable( ${PROJECT_NAME} ${BOX3D_SOURCE} ${RAYLIB_SOURCE} ${TEMPLATE_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/src/flecs/flecs.c )
+add_executable( ${PROJECT_NAME} ${RAYLIB_SOURCE} ${TEMPLATE_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/src/flecs/flecs.c )
+
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE 
     PLATFORM_DESKTOP_SDL
@@ -35,9 +36,9 @@ target_link_directories(${PROJECT_NAME} PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/lib
 )
 
-
 target_link_libraries(${PROJECT_NAME} PRIVATE
     SDL3
+    box3d
     opengl32
     gdi32
     winmm
