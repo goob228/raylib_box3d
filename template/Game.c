@@ -6,6 +6,7 @@
 
 #include <flecs.h>
 
+#include "AudioHandler.h"
 #include "WindowHandler.h"
 #include "EventHandler.h"
 #include "Menu.h"
@@ -123,7 +124,7 @@ int game_init(struct Game* self)
 	self->running = true;
 
 
-	
+	ah_init();
 
 	return 0;
 
@@ -267,6 +268,7 @@ void game_startLoop(struct Game* self)
 			
 		}
 		
+		ah_update();
 		
 		
 		alphaBlend = accumtime/host_netinterval;

@@ -16,7 +16,7 @@ Cvar cv_FPS =       {"FPS",       "frames per second",          "170",        AC
 Cvar cv_TPS =       {"TPS",       "game ticks per second",      "50",         ACCESS_SERVER,          CV_INT};
 Cvar cv_wireframe = {"wire",      "enable wireframe mode",      "0",          ACCESS_SERVER,          CV_BOOL};
 Cvar cv_noclip =    {"noclip",    "enable noclip mode",         "0",          ACCESS_SERVER,          CV_BOOL};
-Cvar cv_map =       {"map",       "map name to load",           "qbj3_radiatoryang.bsp",          ACCESS_SERVER,          CV_STRING};
+Cvar cv_map =       {"map",       "map name to load",           "fall.bsp",          ACCESS_SERVER,          CV_STRING};
 
 void printCvar(Cvar* cvar)
 {
