@@ -22,6 +22,7 @@ typedef enum {
     RES_NONE,
     RES_MODEL,
     RES_TEXTURE,
+    RES_SOUND,
 } Res_type;
 
 typedef struct {
@@ -48,6 +49,11 @@ typedef struct Tree {
     OctreeNode* root;
 } Tree;
 
+typedef struct {
+    float* samples;
+    int sampleCount;
+} SoundData;
+
 extern Tree mapTree;
 
 void drawOctree(Model mod);
@@ -63,6 +69,10 @@ Resource_key loadModelResource(const char* name);
 Resource_key setModelResource(Model model, const char* name);
 
 Model getModelResource(Resource_key* key);
+
+SoundData getSoundResource(Resource_key* key);
+
+Resource_key loadSoundResource(const char* name);
 
 void setUsageResource(Resource_key* key, int usage);
 

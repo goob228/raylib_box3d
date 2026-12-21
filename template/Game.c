@@ -172,6 +172,15 @@ void game_startLoop(struct Game* self)
 		.callback = UpdateMatrix
 	});
 
+	ecs_entity_t AudioSystem = ecs_system(g_world, {
+		.entity = ecs_entity(g_world, {.name = "AudioSystem"}),
+		.query.terms = {
+			{ .id = ecs_id(Audible) },
+			{ .id = ecs_id(Position) },
+		},
+		.callback = StreamAudio
+	});
+
 	ecs_entity_t DrawSystem = ecs_system(g_world, {
 		.entity = ecs_entity(g_world, {.name = "DrawSystem"}),
 		.query.terms = {
@@ -239,6 +248,15 @@ void game_startLoop(struct Game* self)
 				.callback = DrawWorld
 			});
 
+			AudioSystem = ecs_system(g_world, {
+				.entity = ecs_entity(g_world, {.name = "AudioSystem"}),
+				.query.terms = {
+					{ .id = ecs_id(Audible) },
+					{ .id = ecs_id(Position) },
+				},
+				.callback = StreamAudio
+			});
+
 			continue;
 		}
 
@@ -268,7 +286,9 @@ void game_startLoop(struct Game* self)
 			
 		}
 		
-		ah_update();
+		//ah_update();
+
+		ecs_run(g_world, AudioSystem, 0, NULL);
 		
 		
 		alphaBlend = accumtime/host_netinterval;

@@ -10,6 +10,7 @@
 #include <rlgl.h>
 
 
+#include "AudioHandler.h"
 #include "Texture.h"
 #include "model_shared.h"
 #include "Zone.h"
@@ -37,6 +38,7 @@ int beforeMapMark = 0;
 typedef struct {
     char name[RESOURCE_NAME_SIZE];
     Model model;
+    SoundData sound;
     Texture texture;
     b3BodyId bodyid;
     unsigned int usage;
@@ -319,6 +321,10 @@ void initResources()
     
     resources[0].texture = LoadTexture("");
     resources[0].model = LoadModelFromMesh(GenMeshCube(5.0f, 5.0f, 5.0f));
+
+    static float floats_for_sound[10] = {0};
+    resources[0].sound = (SoundData){floats_for_sound, 10};
+
     resources[0].occupied = true;
 
     //loadPalette("res/palette.lmp");
@@ -464,6 +470,56 @@ Texture getTextureResource(Resource_key* key)
     return resources[0].texture;
 }
 
+Resource_key loadSoundResource(const char* name)
+{
+    Resource_key key = (Resource_key){0};
+    int tempid = 0;
+    for (int i = 1; i < RESOURCES_SIZE; i++) {
+        if (tempid == 0 && !resources[i].occupied) {
+            tempid = i;
+        }
+        if (resources[i].occupied && resources[i].type == RES_SOUND && strncmp(name, resources[i].name, RESOURCE_NAME_SIZE) == 0) {
+            strncpy(key.name, name, RESOURCE_NAME_SIZE );
+            key.name[RESOURCE_NAME_SIZE-1] = 0;
+            key.id = i;
+            return key;
+        }
+    }
+
+    if (tempid == 0) {
+        return (Resource_key){0};
+    }
+    SoundData sound;
+    if (FileExists(name)) {
+        sound = ah_loadWavFile(name);
+        
+    } else {
+        TraceLog(LOG_WARNING, "Resource.c: didnt find sound [%s]", name);
+        return (Resource_key){0};
+    }
+
+
+    resources[tempid].type = RES_SOUND;
+    resources[tempid].sound =  sound;
+    resources[tempid].occupied = true;
+    strncpy(resources[tempid].name, name, RESOURCE_NAME_SIZE);
+    key.id = tempid;
+    strncpy(key.name, name, RESOURCE_NAME_SIZE);
+
+    return key;  
+}
+
+SoundData getSoundResource(Resource_key* key)
+{
+
+    if (resources[key->id].occupied && strncmp(resources[key->id].name, key->name, RESOURCE_NAME_SIZE) == 0) {
+        return resources[key->id].sound;
+    }
+
+
+    return resources[0].sound;
+}
+
 Resource_key loadModelResource(const char* name)
 {
     Resource_key key = (Resource_key){0};
@@ -578,6 +634,9 @@ void clearResources()
             case RES_TEXTURE:
                 texture = resources[i].texture;
                 UnloadTexture(texture);
+                break;
+            case RES_SOUND:
+                TraceLog(LOG_WARNING, "Resource.c: couldnt release sound data"); // TODO FIXME
                 break;
             
             default:
