@@ -2,12 +2,10 @@
 #define MAINMODULE_H
 
 #include <flecs.h>
-#include <raylib.h>
-#include <box3d/box3d.h>
 
 
 #include "Object.h"
-#include "Prefabs.h"
+#include "CharacterController.h"
 
 extern ecs_world_t* g_world;
 

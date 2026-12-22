@@ -58,6 +58,7 @@ typedef struct {
 	int wheelCount;
 } CarData;*/
 
+/*
 #define PLANE_CAPACITY 8
 
 typedef struct
@@ -103,6 +104,8 @@ typedef struct {
 	bool sprint;
 
 } CharacterData;
+*/
+
 
 /*
 
@@ -117,11 +120,12 @@ void car_steer(Object* self, float angleDeg);
 void car_update(Object* self, Playground* playground);
 */
 
-
+/*
 void character_update2(Object* obj, CharacterData* data, EventPtr* eventptr, Position* pos, Rotater* rot);
 
 void character_create2(Object* object, CharacterData* data, Position* pos, Object* camera);
 
 void map_draw2(Drawable* drawable);
+*/
 
 #endif

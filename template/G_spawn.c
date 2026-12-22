@@ -29,9 +29,10 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <stdio.h>
 
 #include "Object.h"
-#include "Prefabs.h"
+#include "CharacterController.h"
 #include "MainModule.h"
 #include "Camera.h"
+#include "Map.h"
 
 extern EventHandler eventhandlers[5];
 

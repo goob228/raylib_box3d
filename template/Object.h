@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-#include <box3d/box3d.h>
+#include <box3d/math_functions.h>
 #include <raylib.h>
 #include <raymath.h>
 
@@ -80,15 +80,7 @@ typedef struct Object
 
 } Object;
 
-void ob_update(struct Object* self);
-
-void ob_updateMatrix(struct Object* self);
-
-void ob_updateMatrix2(struct Object* self, Position* pos, Rotater* rot);
-
-void ob_updateMatrix3(Drawable* drawable, Position* pos, Rotater* rot);
-
-void ob_updateMatrix4(Drawable* drawable);
+void ob_updateMatrix(Drawable* drawable, Position* pos, Rotater* rot);
 
 void ob_draw(struct Object* self);
 

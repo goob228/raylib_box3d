@@ -1,7 +1,7 @@
 #ifndef RESOURCE_H
 #define RESOURCE_H
 
-#include <box3d/box3d.h>
+#include <box3d/math_functions.h>
 #include <raylib.h> 
 
 #define RESOURCE_NAME_SIZE 64

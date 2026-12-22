@@ -41,7 +41,7 @@ void UpdateMatrix(ecs_iter_t *it)
     Rotater* rotes = ecs_field(it, Rotater, 2);
 
     for (int i = 0; i < it->count; i++) {
-        ob_updateMatrix3(draws+i, poses+i, rotes+i);
+        ob_updateMatrix(draws+i, poses+i, rotes+i);
     }
 
 }
