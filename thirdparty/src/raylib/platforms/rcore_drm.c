@@ -21,7 +21,6 @@
 *
 *   DEPENDENCIES:
 *       - DRM and GLM: System libraries for display initialization and configuration
-*       - gestures: Gestures system for touch-ready devices (or simulated from mouse inputs)
 *
 *
 *   LICENSE: zlib/libpng
@@ -555,12 +554,22 @@ const char *GetClipboardText(void)
     return NULL;
 }
 
+// Set clipboard image content
+bool SetClipboardImage(Image image)
+{
+    bool result = false;
+
+    TRACELOG(LOG_WARNING, "SetClipboardImage() not implemented on target platform");
+
+    return result;
+}
+
 // Get clipboard image
 Image GetClipboardImage(void)
 {
     Image image = { 0 };
 
-    TRACELOG(LOG_WARNING, "GetClipboardImage() not implemented on target platform");
+    TRACELOG(LOG_WARNING, "Clipboard image retrieving not implemented");
 
     return image;
 }
@@ -1078,12 +1087,6 @@ const char *GetKeyName(int key)
 // Register all input events
 void PollInputEvents(void)
 {
-#if SUPPORT_GESTURES_SYSTEM
-    // NOTE: Gestures update must be called every frame to reset gestures correctly
-    // because ProcessGestureEvent() is called on an event, not every frame
-    UpdateGestures();
-#endif
-
     // Reset keys/chars pressed registered
     CORE.Input.Keyboard.keyPressedQueueCount = 0;
     CORE.Input.Keyboard.charPressedQueueCount = 0;
@@ -1107,8 +1110,9 @@ void PollInputEvents(void)
     if (!platform.eventKeyboardMode) ProcessKeyboard();
 #endif
 
-    // Check exit key
-    if (CORE.Input.Keyboard.currentKeyState[CORE.Input.Keyboard.exitKey] == 1) CORE.Window.shouldClose = true;
+    // Check exit key, KEY_NULL disables it
+    if ((CORE.Input.Keyboard.exitKey != KEY_NULL) &&
+        (CORE.Input.Keyboard.currentKeyState[CORE.Input.Keyboard.exitKey] == 1)) CORE.Window.shouldClose = true;
 
     // Register previous mouse position
     if (platform.cursorRelative) CORE.Input.Mouse.currentPosition = (Vector2){ 0.0f, 0.0f };
@@ -1119,25 +1123,43 @@ void PollInputEvents(void)
     CORE.Input.Mouse.currentWheelMove = platform.eventWheelMove;
     platform.eventWheelMove = (Vector2){ 0.0f, 0.0f };
 
-    for (int i = 0; i < MAX_MOUSE_BUTTONS; i++)
-    {
-        CORE.Input.Mouse.previousButtonState[i] = CORE.Input.Mouse.currentButtonState[i];
-        CORE.Input.Mouse.currentButtonState[i] = platform.currentButtonStateEvdev[i];
-        CORE.Input.Touch.currentTouchState[i] = platform.currentButtonStateEvdev[i];
-    }
+    for (int i = 0; i < MAX_MOUSE_BUTTONS; i++) CORE.Input.Mouse.previousButtonState[i] = CORE.Input.Mouse.currentButtonState[i];
 
     // Register gamepads buttons events
     PollGamepadEvents();
 
-    // Register previous touch states
-    for (int i = 0; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.previousTouchState[i] = CORE.Input.Touch.currentTouchState[i];
+    // Register previous touch states and positions
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++)
+    {
+        CORE.Input.Touch.previousTouchState[i] = CORE.Input.Touch.currentTouchState[i];
+        CORE.Input.Touch.previousPosition[i] = CORE.Input.Touch.currentPosition[i];
+    }
 
     // Map touch position to mouse position for convenience
     // NOTE: For DRM touchscreen devices, this mapping is disabled to avoid false touch detection
-    // CORE.Input.Touch.position[0] = CORE.Input.Mouse.currentPosition;
+    // CORE.Input.Touch.currentPosition[0] = CORE.Input.Mouse.currentPosition;
 
     // Handle the mouse/touch/gestures events
     PollMouseEvents();
+
+    // Register mouse buttons states
+    // NOTE: Updated along with touch states, touches are also mapped to mouse buttons
+    for (int i = 0; i < MAX_MOUSE_BUTTONS; i++) CORE.Input.Mouse.currentButtonState[i] = platform.currentButtonStateEvdev[i];
+
+    // Register touch points actions, movement only while touch point is down
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++)
+    {
+        if (i >= CORE.Input.Touch.pointCount)
+        {
+            // NOTE: Last position is kept on release frame, required to detect gestures on touch up
+            if (CORE.Input.Touch.currentTouchState[i] == 0) CORE.Input.Touch.currentPosition[i] = (Vector2){ -1, -1 };
+
+            CORE.Input.Touch.currentTouchState[i] = 0; // ACTION: UP
+        }
+        else if (CORE.Input.Touch.currentTouchState[i] == 0) CORE.Input.Touch.currentTouchState[i] = 1; // ACTION: DOWN
+        else if (Vector2Distance(CORE.Input.Touch.currentPosition[i], CORE.Input.Touch.previousPosition[i]) > 3.0f)
+            CORE.Input.Touch.currentTouchState[i] = 2; // ACTION: MOVE
+    }
 }
 
 //----------------------------------------------------------------------------------
@@ -1431,7 +1453,7 @@ int InitPlatform(void)
 
     // Get an EGL device connection
     platform.device = EGL_NO_DISPLAY;
-    
+
 #if !defined(EGL_NO_GETPLATFORMDISPLAY_AVAILABLE)
     // WARNING: eglGetPlatformDisplay() is preferred over eglGetDisplay() legacy call but
     // on some devices (Mali GPUs: Mali-G31) symbol could not be available despite defining EGL_VERSION_1_5
@@ -1665,6 +1687,30 @@ int InitPlatform(void)
 // Close platform
 void ClosePlatform(void)
 {
+#if !defined(GRAPHICS_API_OPENGL_SOFTWARE)
+    // Close surface, context and display
+    // NOTE: EGL must be released before the GBM surface and device it was created on
+    if (platform.device != EGL_NO_DISPLAY)
+    {
+        eglMakeCurrent(platform.device, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+
+        if (platform.surface != EGL_NO_SURFACE)
+        {
+            eglDestroySurface(platform.device, platform.surface);
+            platform.surface = EGL_NO_SURFACE;
+        }
+
+        if (platform.context != EGL_NO_CONTEXT)
+        {
+            eglDestroyContext(platform.device, platform.context);
+            platform.context = EGL_NO_CONTEXT;
+        }
+
+        eglTerminate(platform.device);
+        platform.device = EGL_NO_DISPLAY;
+    }
+#endif
+
     if (platform.prevFB)
     {
         drmModeRmFB(platform.fd, platform.prevFB);
@@ -1711,31 +1757,9 @@ void ClosePlatform(void)
         platform.fd = -1;
     }
 
-#if !defined(GRAPHICS_API_OPENGL_SOFTWARE)
-    // Close surface, context and display
-    if (platform.device != EGL_NO_DISPLAY)
-    {
-        if (platform.surface != EGL_NO_SURFACE)
-        {
-            eglDestroySurface(platform.device, platform.surface);
-            platform.surface = EGL_NO_SURFACE;
-        }
-
-        if (platform.context != EGL_NO_CONTEXT)
-        {
-            eglDestroyContext(platform.device, platform.context);
-            platform.context = EGL_NO_CONTEXT;
-        }
-
-        eglTerminate(platform.device);
-        platform.device = EGL_NO_DISPLAY;
-    }
-#endif
-
-    CORE.Window.shouldClose = true;   // Added to force threads to exit when the close window is called
+    CORE.Window.shouldClose = true; // Added to force threads to exit when the close window is called
 
     // Close the evdev devices
-
     if (platform.mouseFd != -1)
     {
         close(platform.mouseFd);
@@ -1753,6 +1777,12 @@ void ClosePlatform(void)
         close(platform.keyboardFd);
         platform.keyboardFd = -1;
     }
+
+#if SUPPORT_SSH_KEYBOARD_RPI
+    // Restore the terminal now, not only at exit: InitKeyboard() of a later InitWindow()
+    // would otherwise save the modified settings as the ones to restore
+    RestoreKeyboard();
+#endif
 }
 
 #if SUPPORT_SSH_KEYBOARD_RPI
@@ -1839,8 +1869,14 @@ static void ProcessKeyboard(void)
         // Up -> 1b 5b 41 / Left -> 1b 5b 44 / Right -> 1b 5b 43 / Down -> 1b 5b 42
         if (keysBuffer[i] == 0x1b)
         {
-            // Check if ESCAPE key has been pressed to stop program
-            if (bufferByteCount == 1) CORE.Input.Keyboard.currentKeyState[CORE.Input.Keyboard.exitKey] = 1;
+            // A single ESC byte is the ESCAPE key, it only stops the program if it is the exit key
+            if (bufferByteCount == 1)
+            {
+                CORE.Input.Keyboard.currentKeyState[256] = 1;    // raylib KEY_ESCAPE
+
+                CORE.Input.Keyboard.keyPressedQueue[CORE.Input.Keyboard.keyPressedQueueCount] = 256;     // Add keys pressed into queue
+                CORE.Input.Keyboard.keyPressedQueueCount++;
+            }
             else
             {
                 if (keysBuffer[i + 1] == 0x5b) // Special function key
@@ -1931,8 +1967,8 @@ static void InitEvdevInput(void)
     // Reset variables
     for (int i = 0; i < MAX_TOUCH_POINTS; i++)
     {
-        CORE.Input.Touch.position[i].x = -1;
-        CORE.Input.Touch.position[i].y = -1;
+        CORE.Input.Touch.currentPosition[i].x = -1;
+        CORE.Input.Touch.currentPosition[i].y = -1;
         platform.touchActive[i] = false;
         platform.touchPosition[i].x = -1;
         platform.touchPosition[i].y = -1;
@@ -2312,8 +2348,7 @@ static void PollMouseEvents(void)
     if (fd == -1) return;
 
     struct input_event event = { 0 };
-    int touchAction = -1;           // 0-TOUCH_ACTION_UP, 1-TOUCH_ACTION_DOWN, 2-TOUCH_ACTION_MOVE
-    static bool isMultitouch = false; // Detect if device supports MT events
+    static bool isMultitouch = false;   // Detect if device supports MT events
 
     // Try to read data from the mouse/touch/gesture and only continue if successful
     while (read(fd, &event, sizeof(event)) == (int)sizeof(event))
@@ -2331,8 +2366,7 @@ static void PollMouseEvents(void)
                 else CORE.Input.Mouse.currentPosition.x += event.value;
 
                 // NOTE: For DRM touchscreen, do not simulate touch from mouse movement
-                // CORE.Input.Touch.position[0].x = CORE.Input.Mouse.currentPosition.x;
-                touchAction = 2;    // TOUCH_ACTION_MOVE
+                // CORE.Input.Touch.currentPosition[0].x = CORE.Input.Mouse.currentPosition.x;
             }
 
             if (event.code == REL_Y)
@@ -2345,8 +2379,7 @@ static void PollMouseEvents(void)
                 else CORE.Input.Mouse.currentPosition.y += event.value;
 
                 // NOTE: For DRM touchscreen, do not simulate touch from mouse movement
-                // CORE.Input.Touch.position[0].y = CORE.Input.Mouse.currentPosition.y;
-                touchAction = 2;    // TOUCH_ACTION_MOVE
+                // CORE.Input.Touch.currentPosition[0].y = CORE.Input.Mouse.currentPosition.y;
             }
 
             if (event.code == REL_WHEEL) platform.eventWheelMove.y += event.value;
@@ -2364,7 +2397,6 @@ static void PollMouseEvents(void)
                 if (platform.touchActive[0] && !isMultitouch)
                 {
                     platform.touchPosition[0].x = (event.value - platform.absRange.x)*CORE.Window.screen.width/platform.absRange.width;
-                    if (touchAction == -1) touchAction = 2;    // TOUCH_ACTION_MOVE
                 }
             }
 
@@ -2376,7 +2408,6 @@ static void PollMouseEvents(void)
                 if (platform.touchActive[0] && !isMultitouch)
                 {
                     platform.touchPosition[0].y = (event.value - platform.absRange.y)*CORE.Window.screen.height/platform.absRange.height;
-                    if (touchAction == -1) touchAction = 2;    // TOUCH_ACTION_MOVE
                 }
             }
 
@@ -2393,10 +2424,6 @@ static void PollMouseEvents(void)
                 if (platform.touchSlot < MAX_TOUCH_POINTS)
                 {
                     platform.touchPosition[platform.touchSlot].x = (event.value - platform.absRange.x)*CORE.Window.screen.width/platform.absRange.width;
-
-                    // If this slot is active, it's a move; If not, update the buffer for when it becomes active
-                    // Only set to MOVE if a DOWN or UP event has not been detected this frame
-                    if (platform.touchActive[platform.touchSlot] && touchAction == -1) touchAction = 2;    // TOUCH_ACTION_MOVE
                 }
             }
 
@@ -2405,10 +2432,6 @@ static void PollMouseEvents(void)
                 if (platform.touchSlot < MAX_TOUCH_POINTS)
                 {
                     platform.touchPosition[platform.touchSlot].y = (event.value - platform.absRange.y)*CORE.Window.screen.height/platform.absRange.height;
-
-                    // If this slot is active, it's a move; If not, update the buffer for when it becomes active
-                    // Only set to MOVE if a DOWN or UP event have not been detected this frame
-                    if (platform.touchActive[platform.touchSlot] && touchAction == -1) touchAction = 2;    // TOUCH_ACTION_MOVE
                 }
             }
 
@@ -2421,20 +2444,13 @@ static void PollMouseEvents(void)
 
                         platform.touchActive[platform.touchSlot] = true;
                         platform.touchId[platform.touchSlot] = event.value; // Use Tracking ID for unique IDs
-
-                        touchAction = 1; // TOUCH_ACTION_DOWN
                     }
                     else
                     {
                         // Touch has ended for this point
+                        // NOTE: Position is kept, evdev does not send again values not changed on next touch
                         platform.touchActive[platform.touchSlot] = false;
-                        platform.touchPosition[platform.touchSlot].x = -1;
-                        platform.touchPosition[platform.touchSlot].y = -1;
                         platform.touchId[platform.touchSlot] = -1;
-
-                        // Force UP action if DOWN action has not already been set
-                        // (DOWN takes priority over UP if both happen in one frame, though rare)
-                        if (touchAction != 1) touchAction = 0; // TOUCH_ACTION_UP
                     }
                 }
             }
@@ -2450,10 +2466,7 @@ static void PollMouseEvents(void)
                     if (event.value <= 0) // Pressure 0 means lift
                     {
                         platform.touchActive[platform.touchSlot] = false;
-                        platform.touchPosition[platform.touchSlot].x = -1;
-                        platform.touchPosition[platform.touchSlot].y = -1;
                         platform.touchId[platform.touchSlot] = -1;
-                        if (touchAction != 1) touchAction = 0; // TOUCH_ACTION_UP
                     }
                 }
             }
@@ -2466,13 +2479,11 @@ static void PollMouseEvents(void)
                 if (!event.value && previousMouseLeftButtonState)
                 {
                     platform.currentButtonStateEvdev[MOUSE_BUTTON_LEFT] = 0;
-                    if (touchAction != 1) touchAction = 0; // TOUCH_ACTION_UP
                 }
 
                 if (event.value && !previousMouseLeftButtonState)
                 {
                     platform.currentButtonStateEvdev[MOUSE_BUTTON_LEFT] = 1;
-                    touchAction = 1; // TOUCH_ACTION_DOWN
                 }
             }
         }
@@ -2506,8 +2517,6 @@ static void PollMouseEvents(void)
                         platform.touchActive[0] = true;
                         platform.touchId[0] = 0;
                     }
-
-                    touchAction = 1; // TOUCH_ACTION_DOWN
                 }
                 else
                 {
@@ -2519,8 +2528,6 @@ static void PollMouseEvents(void)
                         platform.touchPosition[0].y = -1;
                     }
                     else if (event.code == BTN_TOUCH) platform.touchSlot = 0;            // Reset slot index to 0
-
-                    touchAction = 0;       // TOUCH_ACTION_UP
                 }
             }
 
@@ -2550,7 +2557,7 @@ static void PollMouseEvents(void)
         {
             if (platform.touchActive[i])
             {
-                CORE.Input.Touch.position[k] = platform.touchPosition[i];
+                CORE.Input.Touch.currentPosition[k] = platform.touchPosition[i];
                 CORE.Input.Touch.pointId[k] = platform.touchId[i];
                 k++;
             }
@@ -2558,31 +2565,8 @@ static void PollMouseEvents(void)
 
         CORE.Input.Touch.pointCount = k;
 
-        // Clear remaining slots
-        for (int i = k; i < MAX_TOUCH_POINTS; i++)
-        {
-            CORE.Input.Touch.position[i].x = -1;
-            CORE.Input.Touch.position[i].y = -1;
-            CORE.Input.Touch.pointId[i] = -1;
-        }
-
-#if SUPPORT_GESTURES_SYSTEM
-        if (touchAction > -1)
-        {
-            GestureEvent gestureEvent = { 0 };
-            gestureEvent.touchAction = touchAction;
-            gestureEvent.pointCount = CORE.Input.Touch.pointCount;
-
-            for (int i = 0; i < MAX_TOUCH_POINTS; i++)
-            {
-                gestureEvent.pointId[i] = i;
-                gestureEvent.position[i] = CORE.Input.Touch.position[i];
-            }
-
-            ProcessGestureEvent(gestureEvent);
-            touchAction = -1;
-        }
-#endif
+        // Clear remaining slots, positions are cleared after release frame
+        for (int i = k; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.pointId[i] = -1;
     }
 }
 

@@ -70,7 +70,6 @@
 #include <string.h>             // Required for: strlen() [Used in ImageTextEx()], strcmp() [Used in LoadImageFromMemory()/LoadImageAnimFromMemory()/ExportImageToMemory()]
 #include <math.h>               // Required for: fabsf() [Used in DrawTextureRec()]
 #include <stdio.h>              // Required for: sprintf() [Used in ExportImageAsCode()]
-#include <limits.h>             // Required for: INT_MAX
 
 // Support only desired texture formats on stb_image
 #if !SUPPORT_FILEFORMAT_BMP
@@ -270,6 +269,7 @@ static Vector4 *LoadImageDataNormalized(Image image);       // Load pixel data f
 // Module Functions Definition
 //----------------------------------------------------------------------------------
 // Load image from file into CPU memory (RAM)
+// NOTE: Dependant on [rcore]: LoadFileData(), UnloadFileData(), GetFileExtension()
 Image LoadImage(const char *fileName)
 {
     Image image = { 0 };
@@ -303,6 +303,7 @@ Image LoadImage(const char *fileName)
 }
 
 // Load an image from RAW file data
+// NOTE: Dependant on [rcore]: LoadFileData(), UnloadFileData()
 Image LoadImageRaw(const char *fileName, int width, int height, int format, int headerSize)
 {
     Image image = { 0 };
@@ -320,7 +321,7 @@ Image LoadImageRaw(const char *fileName, int width, int height, int format, int 
             // Offset file data to expected raw image by header size
             if ((headerSize > 0) && ((headerSize + size) <= dataSize)) dataPtr += headerSize;
 
-            image.data = RL_MALLOC(size);      // Allocate required memory in bytes
+            image.data = RL_CALLOC(size, 1);   // Allocate required memory in bytes
             memcpy(image.data, dataPtr, size); // Copy required data to image
             image.width = width;
             image.height = height;
@@ -339,6 +340,7 @@ Image LoadImageRaw(const char *fileName, int width, int height, int format, int 
 //  - Number of frames is returned through 'frames' parameter
 //  - All frames are returned in RGBA format
 //  - Frames delay data is discarded
+// NOTE: Dependant on [rcore]: LoadFileData(), UnloadFileData(), IsFileExtension()
 Image LoadImageAnim(const char *fileName, int *frames)
 {
     Image image = { 0 };
@@ -423,16 +425,8 @@ Image LoadImageFromMemory(const char *fileType, const unsigned char *fileData, i
     Image image = { 0 };
 
     // Security checks for input data
-    if ((fileData == NULL) || (dataSize == 0))
-    {
-        TRACELOG(LOG_WARNING, "IMAGE: Invalid file data");
-        return image;
-    }
-    if (fileType == NULL)
-    {
-        TRACELOG(LOG_WARNING, "IMAGE: Missing file extension");
-        return image;
-    }
+    if ((fileData == NULL) || (dataSize == 0)) { TRACELOG(LOG_WARNING, "IMAGE: Invalid file data"); return image; }
+    if (fileType == NULL) { TRACELOG(LOG_WARNING, "IMAGE: Missing file extension"); return image; }
 
     if ((false)
 #if SUPPORT_FILEFORMAT_PNG
@@ -501,6 +495,7 @@ Image LoadImageFromMemory(const char *fileType, const unsigned char *fileData, i
             {
                 TRACELOG(LOG_WARNING, "IMAGE: HDR file format not supported");
                 UnloadImage(image);
+                image = (Image){ 0 };
             }
         }
 #endif
@@ -540,7 +535,6 @@ Image LoadImageFromMemory(const char *fileType, const unsigned char *fileData, i
             image.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
             image.mipmaps = 1;
 
-            PEP_FREE(pepData);
             pep_free(&p);
         }
     }
@@ -654,11 +648,16 @@ void UnloadImage(Image image)
 
 // Export image data to file
 // NOTE: File format depends on fileName extension
+// NOTE: Dependant on [rcore]: SaveFileData()
 bool ExportImage(Image image, const char *fileName)
 {
     int result = 0;
 
     if ((image.width == 0) || (image.height == 0) || (image.data == NULL)) return result; // Security check
+
+    // WARNING: Path to fileName should be validated to make sure it exists before saving the image,
+    // but it creates a dependency on rcore module... probably at this point not that concerning,
+    // considering all file-system functionality (SaveFileData()) has already been moved to rcore module...
 
 #if SUPPORT_IMAGE_EXPORT
     int channels = 4;
@@ -786,6 +785,7 @@ unsigned char *ExportImageToMemory(Image image, const char *fileType, int *dataS
 }
 
 // Export image as code file (.h) defining an array of bytes
+// NOTE: Dependant on [rcore]: SaveFileText(), GetFileNameWithoutExt()
 bool ExportImageAsCode(Image image, const char *fileName)
 {
     bool result = false;
@@ -867,7 +867,7 @@ Image GenImageColor(int width, int height, Color color)
 // The gradient effectively rotates counter-clockwise by the specified amount
 Image GenImageGradientLinear(int width, int height, int direction, Color start, Color end)
 {
-    Color *pixels = (Color *)RL_MALLOC(width*height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(width*height, sizeof(Color));
 
     float radianDirection = (float)(90 - direction)/180.f*3.14159f;
     float cosDir = cosf(radianDirection);
@@ -915,7 +915,7 @@ Image GenImageGradientLinear(int width, int height, int direction, Color start, 
 // Generate image: radial gradient
 Image GenImageGradientRadial(int width, int height, float density, Color inner, Color outer)
 {
-    Color *pixels = (Color *)RL_MALLOC(width*height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(width*height, sizeof(Color));
     float radius = (width < height)? (float)width/2.0f : (float)height/2.0f;
 
     float centerX = (float)width/2.0f;
@@ -952,7 +952,7 @@ Image GenImageGradientRadial(int width, int height, float density, Color inner, 
 // Generate image: square gradient
 Image GenImageGradientSquare(int width, int height, float density, Color inner, Color outer)
 {
-    Color *pixels = (Color *)RL_MALLOC(width*height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(width*height, sizeof(Color));
 
     float centerX = (float)width/2.0f;
     float centerY = (float)height/2.0f;
@@ -1001,7 +1001,7 @@ Image GenImageGradientSquare(int width, int height, float density, Color inner, 
 // Generate image: checked
 Image GenImageChecked(int width, int height, int checksX, int checksY, Color col1, Color col2)
 {
-    Color *pixels = (Color *)RL_MALLOC(width*height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(width*height, sizeof(Color));
 
     for (int y = 0; y < height; y++)
     {
@@ -1027,7 +1027,7 @@ Image GenImageChecked(int width, int height, int checksX, int checksY, Color col
 // NOTE: It requires GetRandomValue(), defined in [rcore]
 Image GenImageWhiteNoise(int width, int height, float factor)
 {
-    Color *pixels = (Color *)RL_MALLOC(width*height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(width*height, sizeof(Color));
 
     for (int i = 0; i < width*height; i++)
     {
@@ -1049,7 +1049,7 @@ Image GenImageWhiteNoise(int width, int height, float factor)
 // Generate image: perlin noise
 Image GenImagePerlinNoise(int width, int height, int offsetX, int offsetY, float scale)
 {
-    Color *pixels = (Color *)RL_MALLOC(width*height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(width*height, sizeof(Color));
 
     float aspectRatio = (float)width/(float)height;
 
@@ -1100,13 +1100,13 @@ Image GenImagePerlinNoise(int width, int height, int offsetX, int offsetY, float
 // Generate image: cellular algorithm. Bigger tileSize means bigger cells
 Image GenImageCellular(int width, int height, int tileSize)
 {
-    Color *pixels = (Color *)RL_MALLOC(width*height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(width*height, sizeof(Color));
 
     int seedsPerRow = width/tileSize;
     int seedsPerCol = height/tileSize;
     int seedCount = seedsPerRow*seedsPerCol;
 
-    Vector2 *seeds = (Vector2 *)RL_MALLOC(seedCount*sizeof(Vector2));
+    Vector2 *seeds = (Vector2 *)RL_CALLOC(seedCount, sizeof(Vector2));
 
     for (int i = 0; i < seedCount; i++)
     {
@@ -1191,7 +1191,7 @@ Image GenImageText(int width, int height, const char *text)
 // Copy an image to a new image
 Image ImageCopy(Image image)
 {
-    Image newImage = { 0 };
+    Image imCopy = { 0 };
 
     int width = image.width;
     int height = image.height;
@@ -1209,29 +1209,29 @@ Image ImageCopy(Image image)
         if (height < 1) height = 1;
     }
 
-    newImage.data = RL_CALLOC(size, 1);
+    imCopy.data = RL_CALLOC(size, 1);
 
-    if (newImage.data != NULL)
+    if (imCopy.data != NULL)
     {
         // NOTE: Size must be provided in bytes
-        memcpy(newImage.data, image.data, size);
+        memcpy(imCopy.data, image.data, size);
 
-        newImage.width = image.width;
-        newImage.height = image.height;
-        newImage.mipmaps = image.mipmaps;
-        newImage.format = image.format;
+        imCopy.width = image.width;
+        imCopy.height = image.height;
+        imCopy.mipmaps = image.mipmaps;
+        imCopy.format = image.format;
     }
 
-    return newImage;
+    return imCopy;
 }
 
 // Create an image from another image piece
 Image ImageFromImage(Image image, Rectangle rec)
 {
-    Image result = { 0 };
+    Image imResult = { 0 };
 
     // Security check to avoid program crash
-    if ((image.data == NULL) || (image.width == 0) || (image.height == 0)) return result;
+    if ((image.data == NULL) || (image.width == 0) || (image.height == 0)) return imResult;
 
     if (image.format < PIXELFORMAT_COMPRESSED_DXT1_RGB)
     {
@@ -1242,15 +1242,15 @@ Image ImageFromImage(Image image, Rectangle rec)
         {
             int bytesPerPixel = GetPixelDataSize(1, 1, image.format);
 
-            result.width = (int)rec.width;
-            result.height = (int)rec.height;
-            result.data = RL_CALLOC((int)rec.width*(int)rec.height*bytesPerPixel, 1);
-            result.format = image.format;
-            result.mipmaps = 1;
+            imResult.width = (int)rec.width;
+            imResult.height = (int)rec.height;
+            imResult.data = RL_CALLOC((int)rec.width*(int)rec.height*bytesPerPixel, 1);
+            imResult.format = image.format;
+            imResult.mipmaps = 1;
 
             for (int y = 0; y < (int)rec.height; y++)
             {
-                memcpy(((unsigned char *)result.data) + y*(int)rec.width*bytesPerPixel,
+                memcpy(((unsigned char *)imResult.data) + y*(int)rec.width*bytesPerPixel,
                     ((unsigned char *)image.data) + ((y + (int)rec.y)*image.width + (int)rec.x)*bytesPerPixel,
                     (int)rec.width*bytesPerPixel);
             }
@@ -1259,7 +1259,7 @@ Image ImageFromImage(Image image, Rectangle rec)
     }
     else TRACELOG(LOG_WARNING, "IMAGE: Image manipulation not supported for compressed formats");
 
-    return result;
+    return imResult;
 }
 
 // Crop an image to area defined by a rectangle
@@ -1269,16 +1269,26 @@ void ImageCrop(Image *image, Rectangle crop)
     // Security check to avoid program crash
     if ((image->data == NULL) || (image->width == 0) || (image->height == 0)) return;
 
+    crop.x = floorf(crop.x);
+    crop.y = floorf(crop.y);
+    crop.width = floorf(crop.width);
+    crop.height = floorf(crop.height);
+
     // Security checks to validate crop rectangle
     if (crop.x < 0) { crop.width += crop.x; crop.x = 0; }
     if (crop.y < 0) { crop.height += crop.y; crop.y = 0; }
     if ((crop.x + crop.width) > image->width) crop.width = image->width - crop.x;
     if ((crop.y + crop.height) > image->height) crop.height = image->height - crop.y;
-    if ((crop.x > image->width) || (crop.y > image->height))
+    if ((crop.x > image->width) || (crop.y > image->height) || (crop.width < 1) || (crop.height < 1))
     {
         TRACELOG(LOG_WARNING, "IMAGE: Failed to crop, rectangle out of bounds");
         return;
     }
+
+    int cropX = (int)crop.x;
+    int cropY = (int)crop.y;
+    int cropWidth = (int)crop.width;
+    int cropHeight = (int)crop.height;
 
     if (image->mipmaps > 1) TRACELOG(LOG_WARNING, "Image manipulation only applied to base mipmap level");
     if (image->format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "Image manipulation not supported for compressed formats");
@@ -1286,31 +1296,31 @@ void ImageCrop(Image *image, Rectangle crop)
     {
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
 
-        unsigned char *croppedData = (unsigned char *)RL_MALLOC((int)(crop.width*crop.height)*bytesPerPixel);
+        unsigned char *croppedData = (unsigned char *)RL_CALLOC(cropWidth*cropHeight*bytesPerPixel, 1);
 
         // OPTION 1: Move cropped data line-by-line
-        for (int y = (int)crop.y, offsetSize = 0; y < (int)(crop.y + crop.height); y++)
+        for (int y = cropY, offsetSize = 0; y < cropY + cropHeight; y++)
         {
-            memcpy(croppedData + offsetSize, ((unsigned char *)image->data) + (y*image->width + (int)crop.x)*bytesPerPixel, (int)crop.width*bytesPerPixel);
-            offsetSize += ((int)crop.width*bytesPerPixel);
+            memcpy(croppedData + offsetSize, ((unsigned char *)image->data) + (y*image->width + cropX)*bytesPerPixel, cropWidth*bytesPerPixel);
+            offsetSize += (cropWidth*bytesPerPixel);
         }
 
         /*
         // OPTION 2: Move cropped data pixel-by-pixel or byte-by-byte
-        for (int y = (int)crop.y; y < (int)(crop.y + crop.height); y++)
+        for (int y = cropY; y < cropY + cropHeight; y++)
         {
-            for (int x = (int)crop.x; x < (int)(crop.x + crop.width); x++)
+            for (int x = cropX; x < cropX + cropWidth; x++)
             {
-                //memcpy(croppedData + ((y - (int)crop.y)*(int)crop.width + (x - (int)crop.x))*bytesPerPixel, ((unsigned char *)image->data) + (y*image->width + x)*bytesPerPixel, bytesPerPixel);
-                for (int i = 0; i < bytesPerPixel; i++) croppedData[((y - (int)crop.y)*(int)crop.width + (x - (int)crop.x))*bytesPerPixel + i] = ((unsigned char *)image->data)[(y*image->width + x)*bytesPerPixel + i];
+                //memcpy(croppedData + ((y - cropY)*cropWidth + (x - cropX))*bytesPerPixel, ((unsigned char *)image->data) + (y*image->width + x)*bytesPerPixel, bytesPerPixel);
+                for (int i = 0; i < bytesPerPixel; i++) croppedData[((y - cropY)*cropWidth + (x - cropX))*bytesPerPixel + i] = ((unsigned char *)image->data)[(y*image->width + x)*bytesPerPixel + i];
             }
         }
         */
 
         RL_FREE(image->data);
         image->data = croppedData;
-        image->width = (int)crop.width;
-        image->height = (int)crop.height;
+        image->width = cropWidth;
+        image->height = cropHeight;
     }
 }
 
@@ -1334,7 +1344,7 @@ void ImageFormat(Image *image, int newFormat)
             {
                 case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE:
                 {
-                    image->data = (unsigned char *)RL_MALLOC(image->width*image->height*sizeof(unsigned char));
+                    image->data = (unsigned char *)RL_CALLOC(image->width*image->height, sizeof(unsigned char));
 
                     for (int i = 0; i < image->width*image->height; i++)
                     {
@@ -1344,7 +1354,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA:
                 {
-                    image->data = (unsigned char *)RL_MALLOC(image->width*image->height*2*sizeof(unsigned char));
+                    image->data = (unsigned char *)RL_CALLOC(image->width*image->height*2, sizeof(unsigned char));
 
                     for (int i = 0, k = 0; i < image->width*image->height*2; i += 2, k++)
                     {
@@ -1355,7 +1365,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R5G6B5:
                 {
-                    image->data = (unsigned short *)RL_MALLOC(image->width*image->height*sizeof(unsigned short));
+                    image->data = (unsigned short *)RL_CALLOC(image->width*image->height, sizeof(unsigned short));
 
                     unsigned char r = 0;
                     unsigned char g = 0;
@@ -1373,7 +1383,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R8G8B8:
                 {
-                    image->data = (unsigned char *)RL_MALLOC(image->width*image->height*3*sizeof(unsigned char));
+                    image->data = (unsigned char *)RL_CALLOC(image->width*image->height*3, sizeof(unsigned char));
 
                     for (int i = 0, k = 0; i < image->width*image->height*3; i += 3, k++)
                     {
@@ -1384,7 +1394,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R5G5B5A1:
                 {
-                    image->data = (unsigned short *)RL_MALLOC(image->width*image->height*sizeof(unsigned short));
+                    image->data = (unsigned short *)RL_CALLOC(image->width*image->height, sizeof(unsigned short));
 
                     unsigned char r = 0;
                     unsigned char g = 0;
@@ -1404,7 +1414,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R4G4B4A4:
                 {
-                    image->data = (unsigned short *)RL_MALLOC(image->width*image->height*sizeof(unsigned short));
+                    image->data = (unsigned short *)RL_CALLOC(image->width*image->height, sizeof(unsigned short));
 
                     unsigned char r = 0;
                     unsigned char g = 0;
@@ -1424,7 +1434,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R8G8B8A8:
                 {
-                    image->data = (unsigned char *)RL_MALLOC(image->width*image->height*4*sizeof(unsigned char));
+                    image->data = (unsigned char *)RL_CALLOC(image->width*image->height*4, sizeof(unsigned char));
 
                     for (int i = 0, k = 0; i < image->width*image->height*4; i += 4, k++)
                     {
@@ -1438,7 +1448,7 @@ void ImageFormat(Image *image, int newFormat)
                 {
                     // WARNING: Image is converted to GRAYSCALE equivalent 32bit
 
-                    image->data = (float *)RL_MALLOC(image->width*image->height*sizeof(float));
+                    image->data = (float *)RL_CALLOC(image->width*image->height, sizeof(float));
 
                     for (int i = 0; i < image->width*image->height; i++)
                     {
@@ -1447,7 +1457,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R32G32B32:
                 {
-                    image->data = (float *)RL_MALLOC(image->width*image->height*3*sizeof(float));
+                    image->data = (float *)RL_CALLOC(image->width*image->height*3, sizeof(float));
 
                     for (int i = 0, k = 0; i < image->width*image->height*3; i += 3, k++)
                     {
@@ -1458,7 +1468,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R32G32B32A32:
                 {
-                    image->data = (float *)RL_MALLOC(image->width*image->height*4*sizeof(float));
+                    image->data = (float *)RL_CALLOC(image->width*image->height*4, sizeof(float));
 
                     for (int i = 0, k = 0; i < image->width*image->height*4; i += 4, k++)
                     {
@@ -1472,7 +1482,7 @@ void ImageFormat(Image *image, int newFormat)
                 {
                     // WARNING: Image is converted to GRAYSCALE equivalent 16bit
 
-                    image->data = (unsigned short *)RL_MALLOC(image->width*image->height*sizeof(unsigned short));
+                    image->data = (unsigned short *)RL_CALLOC(image->width*image->height, sizeof(unsigned short));
 
                     for (int i = 0; i < image->width*image->height; i++)
                     {
@@ -1481,7 +1491,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R16G16B16:
                 {
-                    image->data = (unsigned short *)RL_MALLOC(image->width*image->height*3*sizeof(unsigned short));
+                    image->data = (unsigned short *)RL_CALLOC(image->width*image->height*3, sizeof(unsigned short));
 
                     for (int i = 0, k = 0; i < image->width*image->height*3; i += 3, k++)
                     {
@@ -1492,7 +1502,7 @@ void ImageFormat(Image *image, int newFormat)
                 } break;
                 case PIXELFORMAT_UNCOMPRESSED_R16G16B16A16:
                 {
-                    image->data = (unsigned short *)RL_MALLOC(image->width*image->height*4*sizeof(unsigned short));
+                    image->data = (unsigned short *)RL_CALLOC(image->width*image->height*4, sizeof(unsigned short));
 
                     for (int i = 0, k = 0; i < image->width*image->height*4; i += 4, k++)
                     {
@@ -1547,13 +1557,25 @@ Image ImageTextEx(Font font, const char *text, float fontSize, float spacing, Co
     int textLength = (int)strlen(text); // Get length of text in bytes
     int textOffsetX = 0;            // Image drawing position X
     int textOffsetY = 0;            // Offset between lines (on linebreak '\n')
+    int lineIndex = 0;              // Current line index (on linebreak '\n')
 
     // NOTE: Text image is generated at font base size, later scaled to desired font size
     Vector2 imSize = MeasureTextEx(font, text, (float)font.baseSize, spacing);  // WARNING: Module required: rtext
     Vector2 textSize = MeasureTextEx(font, text, fontSize, spacing);
 
+    int lineBreakCount = 0;         // Number of line breaks ('\n') in text
+    for (int i = 0; i < textLength; i++)
+    {
+        if (text[i] == '\n') lineBreakCount++;
+    }
+
+    float lineSpacing = 0.0f;       // Line spacing, as used by MeasureTextEx()
+    if (lineBreakCount > 0) lineSpacing = (textSize.y - fontSize)/lineBreakCount - fontSize;
+
+    float lineStep = (float)font.baseSize + lineSpacing*(float)font.baseSize/fontSize;   // Line advance at base size
+
     // Create image to store text
-    imText = GenImageColor((int)imSize.x, (int)imSize.y, BLANK);
+    imText = GenImageColor((int)imSize.x, font.baseSize + (int)(lineBreakCount*lineStep), BLANK);
 
     for (int i = 0; i < textLength;)
     {
@@ -1564,9 +1586,8 @@ Image ImageTextEx(Font font, const char *text, float fontSize, float spacing, Co
 
         if (codepoint == '\n')
         {
-            // NOTE: Fixed line spacing of 1.5 line-height
-            // TODO: Support custom line spacing defined by user
-            textOffsetY += (font.baseSize + font.baseSize/2);
+            lineIndex++;
+            textOffsetY = (int)(lineIndex*lineStep);
             textOffsetX = 0;
         }
         else
@@ -1586,15 +1607,16 @@ Image ImageTextEx(Font font, const char *text, float fontSize, float spacing, Co
     }
 
     // Scale image depending on text size
-    if (textSize.y != imSize.y)
+    if (fontSize != (float)font.baseSize)
     {
-        float scaleFactor = textSize.y/imSize.y;
+        float scaleFactor = fontSize/(float)font.baseSize;
         TRACELOG(LOG_INFO, "IMAGE: Text scaled by factor: %f", scaleFactor);
 
-        // Using nearest-neighbor scaling algorithm for default font
-        // TODO: Support other scaling mechanism, use flag?
-        if (font.texture.id == GetFontDefault().texture.id) ImageResizeNN(&imText, (int)(imSize.x*scaleFactor), (int)(imSize.y*scaleFactor));
-        else ImageResize(&imText, (int)(imSize.x*scaleFactor), (int)(imSize.y*scaleFactor));
+        // NOTE: Using nearest-neighbor scaling algorithm for default font
+        // and bicubic scaling (better results) for other fonts, provided by stb_image_resize
+        // TODO: Support configurable scaling mechanism, use flag?
+        if (font.texture.id == GetFontDefault().texture.id) ImageResizeNN(&imText, (int)(imText.width*scaleFactor), (int)(imText.height*scaleFactor));
+        else ImageResize(&imText, (int)(imText.width*scaleFactor), (int)(imText.height*scaleFactor));
     }
 #else
     imText = GenImageColor(200, 60, BLACK);     // Generating placeholder black image rectangle
@@ -1606,9 +1628,9 @@ Image ImageTextEx(Font font, const char *text, float fontSize, float spacing, Co
 // Create an image from a selected channel of another image
 Image ImageFromChannel(Image image, int selectedChannel)
 {
-    Image result = { 0 };
+    Image imChannel = { 0 };
 
-    if ((image.data == NULL) || (image.width == 0) || (image.height == 0)) return result; // Security check
+    if ((image.data == NULL) || (image.width == 0) || (image.height == 0)) return imChannel; // Security check
 
     // Check selected channel is valid
     if (selectedChannel < 0)
@@ -1655,10 +1677,10 @@ Image ImageFromChannel(Image image, int selectedChannel)
     }
 
     // TODO: Support R16 and R32 channel sizes, not only 8-bit
-    result.format = PIXELFORMAT_UNCOMPRESSED_GRAYSCALE;
-    result.height = image.height;
-    result.width = image.width;
-    result.mipmaps = 1;
+    imChannel.format = PIXELFORMAT_UNCOMPRESSED_GRAYSCALE;
+    imChannel.height = image.height;
+    imChannel.width = image.width;
+    imChannel.mipmaps = 1;
 
     unsigned char *pixels = (unsigned char *)RL_CALLOC(image.width*image.height, sizeof(unsigned char)); // Values from 0 to 255
 
@@ -1765,9 +1787,9 @@ Image ImageFromChannel(Image image, int selectedChannel)
         }
     }
 
-    result.data = pixels;
+    imChannel.data = pixels;
 
-    return result;
+    return imChannel;
 }
 
 // Resize and image to new size using Nearest-Neighbor scaling algorithm
@@ -1777,7 +1799,7 @@ void ImageResizeNN(Image *image, int newWidth, int newHeight)
     if ((image->data == NULL) || (image->width == 0) || (image->height == 0)) return;
 
     Color *pixels = LoadImageColors(*image);
-    Color *output = (Color *)RL_MALLOC(newWidth*newHeight*sizeof(Color));
+    Color *output = (Color *)RL_CALLOC(newWidth*newHeight, sizeof(Color));
 
     // EDIT: added +1 to account for an early rounding problem
     int xRatio = ((image->width << 16)/newWidth) + 1;
@@ -1827,7 +1849,7 @@ void ImageResize(Image *image, int newWidth, int newHeight)
         (image->format == PIXELFORMAT_UNCOMPRESSED_R8G8B8A8))
     {
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
-        unsigned char *output = (unsigned char *)RL_MALLOC(newWidth*newHeight*bytesPerPixel);
+        unsigned char *output = (unsigned char *)RL_CALLOC(newWidth*newHeight*bytesPerPixel, 1);
 
         switch (image->format)
         {
@@ -1847,7 +1869,7 @@ void ImageResize(Image *image, int newWidth, int newHeight)
     {
         // Get data as Color pixels array to work with it
         Color *pixels = LoadImageColors(*image);
-        Color *output = (Color *)RL_MALLOC(newWidth*newHeight*sizeof(Color));
+        Color *output = (Color *)RL_CALLOC(newWidth*newHeight, sizeof(Color));
 
         // NOTE: Color data is cast to (unsigned char *), there shouldn't been any problem...
         stbir_resize_uint8_linear((unsigned char *)pixels, image->width, image->height, 0, (unsigned char *)output, newWidth, newHeight, 0, (stbir_pixel_layout)4);
@@ -1871,7 +1893,7 @@ void ImageResize(Image *image, int newWidth, int newHeight)
 void ImageResizeCanvas(Image *image, int newWidth, int newHeight, int offsetX, int offsetY, Color fill)
 {
     // Security check to avoid program crash
-    if ((image->data == NULL) || (image->width == 0) || (image->height == 0)) return;
+    if ((image->data == NULL) || (image->width == 0) || (image->height == 0) || (newWidth <= 0) || (newHeight <= 0)) return;
 
     if (image->mipmaps > 1) TRACELOG(LOG_WARNING, "Image manipulation only applied to base mipmap level");
     if (image->format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "Image manipulation not supported for compressed formats");
@@ -1907,20 +1929,16 @@ void ImageResizeCanvas(Image *image, int newWidth, int newHeight, int offsetX, i
         SetPixelColor(resizedData, fill, image->format);
 
         // Fill remaining bytes of first row
-        for (int x = 1; x < newWidth; x++)
-        {
-            memcpy(resizedData + x*bytesPerPixel, resizedData, bytesPerPixel);
-        }
+        for (int x = 1; x < newWidth; x++) memcpy(resizedData + x*bytesPerPixel, resizedData, bytesPerPixel);
+
         // Copy the first row into the other rows
-        for (int y = 1; y < newHeight; y++)
-        {
-            memcpy(resizedData + y*newWidth*bytesPerPixel, resizedData, newWidth*bytesPerPixel);
-        }
+        for (int y = 1; y < newHeight; y++) memcpy(resizedData + y*newWidth*bytesPerPixel, resizedData, newWidth*bytesPerPixel);
 
         // Copy old image to resized canvas
+        // NOTE: Nothing to copy if the image ends up fully outside the canvas
         int dstOffsetSize = ((int)dstPos.y*newWidth + (int)dstPos.x)*bytesPerPixel;
 
-        for (int y = 0; y < (int)srcRec.height; y++)
+        for (int y = 0; (srcRec.width > 0) && (y < (int)srcRec.height); y++)
         {
             memcpy(resizedData + dstOffsetSize, ((unsigned char *)image->data) + ((y + (int)srcRec.y)*image->width + (int)srcRec.x)*bytesPerPixel, (int)srcRec.width*bytesPerPixel);
             dstOffsetSize += (newWidth*bytesPerPixel);
@@ -1991,9 +2009,9 @@ void ImageAlphaClear(Image *image, Color color, float threshold)
             {
                 unsigned char thresholdValue = ((threshold < 0.5f)? 0 : 1);
 
-                unsigned char r = (unsigned char)(round((float)color.r*31.0f));
-                unsigned char g = (unsigned char)(round((float)color.g*31.0f));
-                unsigned char b = (unsigned char)(round((float)color.b*31.0f));
+                unsigned char r = (unsigned char)(round((float)color.r/255.0*31.0f));
+                unsigned char g = (unsigned char)(round((float)color.g/255.0*31.0f));
+                unsigned char b = (unsigned char)(round((float)color.b/255.0*31.0f));
                 unsigned char a = (color.a < 128)? 0 : 1;
 
                 for (int i = 0; i < image->width*image->height; i++)
@@ -2008,10 +2026,10 @@ void ImageAlphaClear(Image *image, Color color, float threshold)
             {
                 unsigned char thresholdValue = (unsigned char)(threshold*15.0f);
 
-                unsigned char r = (unsigned char)(round((float)color.r*15.0f));
-                unsigned char g = (unsigned char)(round((float)color.g*15.0f));
-                unsigned char b = (unsigned char)(round((float)color.b*15.0f));
-                unsigned char a = (unsigned char)(round((float)color.a*15.0f));
+                unsigned char r = (unsigned char)(round((float)color.r/255.0*15.0f));
+                unsigned char g = (unsigned char)(round((float)color.g/255.0*15.0f));
+                unsigned char b = (unsigned char)(round((float)color.b/255.0*15.0f));
+                unsigned char a = (unsigned char)(round((float)color.a/255.0*15.0f));
 
                 for (int i = 0; i < image->width*image->height; i++)
                 {
@@ -2082,19 +2100,19 @@ void ImageAlphaMask(Image *image, Image alphaMask)
     else
     {
         // Force mask to be Grayscale
-        Image mask = ImageCopy(alphaMask);
-        if (mask.format != PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) ImageFormat(&mask, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE);
+        Image imMask = ImageCopy(alphaMask);
+        if (imMask.format != PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) ImageFormat(&imMask, PIXELFORMAT_UNCOMPRESSED_GRAYSCALE);
 
         // In case image is only grayscale, add alpha channel
         if (image->format == PIXELFORMAT_UNCOMPRESSED_GRAYSCALE)
         {
-            unsigned char *data = (unsigned char *)RL_MALLOC(image->width*image->height*2);
+            unsigned char *data = (unsigned char *)RL_CALLOC(image->width*image->height*2, 1);
 
             // Apply alpha mask to alpha channel
-            for (int i = 0, k = 0; (i < mask.width*mask.height) || (i < image->width*image->height); i++, k += 2)
+            for (int i = 0, k = 0; (i < imMask.width*imMask.height) || (i < image->width*image->height); i++, k += 2)
             {
                 data[k] = ((unsigned char *)image->data)[i];
-                data[k + 1] = ((unsigned char *)mask.data)[i];
+                data[k + 1] = ((unsigned char *)imMask.data)[i];
             }
 
             RL_FREE(image->data);
@@ -2107,13 +2125,13 @@ void ImageAlphaMask(Image *image, Image alphaMask)
             if (image->format != PIXELFORMAT_UNCOMPRESSED_R8G8B8A8) ImageFormat(image, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
 
             // Apply alpha mask to alpha channel
-            for (int i = 0, k = 3; (i < mask.width*mask.height) || (i < image->width*image->height); i++, k += 4)
+            for (int i = 0, k = 3; (i < imMask.width*imMask.height) || (i < image->width*image->height); i++, k += 4)
             {
-                ((unsigned char *)image->data)[k] = ((unsigned char *)mask.data)[i];
+                ((unsigned char *)image->data)[k] = ((unsigned char *)imMask.data)[i];
             }
         }
 
-        UnloadImage(mask);
+        UnloadImage(imMask);
     }
 }
 
@@ -2163,8 +2181,8 @@ void ImageBlurGaussian(Image *image, int blurSize)
     Color *pixels = LoadImageColors(*image);
 
     // Loop switches between pixelsCopy1 and pixelsCopy2
-    Vector4 *pixelsCopy1 = (Vector4 *)RL_MALLOC((image->height)*(image->width)*sizeof(Vector4));
-    Vector4 *pixelsCopy2 = (Vector4 *)RL_MALLOC((image->height)*(image->width)*sizeof(Vector4));
+    Vector4 *pixelsCopy1 = (Vector4 *)RL_CALLOC(image->height*image->width, sizeof(Vector4));
+    Vector4 *pixelsCopy2 = (Vector4 *)RL_CALLOC(image->height*image->width, sizeof(Vector4));
 
     for (int i = 0; i < (image->height*image->width); i++)
     {
@@ -2184,9 +2202,10 @@ void ImageBlurGaussian(Image *image, int blurSize)
             float avgG = 0.0f;
             float avgB = 0.0f;
             float avgAlpha = 0.0f;
-            int convolutionSize = blurSize;
+            // NOTE: Initial window can not go past the end of the row
+            int convolutionSize = (blurSize < image->width)? blurSize : image->width;
 
-            for (int i = 0; i < blurSize; i++)
+            for (int i = 0; i < convolutionSize; i++)
             {
                 avgR += pixelsCopy1[row*image->width + i].x;
                 avgG += pixelsCopy1[row*image->width + i].y;
@@ -2228,9 +2247,10 @@ void ImageBlurGaussian(Image *image, int blurSize)
             float avgG = 0.0f;
             float avgB = 0.0f;
             float avgAlpha = 0.0f;
-            int convolutionSize = blurSize;
+            // NOTE: Initial window can not go past the end of the column
+            int convolutionSize = (blurSize < image->height)? blurSize : image->height;
 
-            for (int i = 0; i < blurSize; i++)
+            for (int i = 0; i < convolutionSize; i++)
             {
                 avgR += pixelsCopy2[i*image->width + col].x;
                 avgG += pixelsCopy2[i*image->width + col].y;
@@ -2311,7 +2331,7 @@ void ImageKernelConvolution(Image *image, const float *kernel, int kernelSize)
     }
 
     Color *pixels = LoadImageColors(*image);
-    Color *result = (Color *)RL_MALLOC((image->height)*(image->width)*sizeof(Color));
+    Color *result = (Color *)RL_CALLOC((image->height)*(image->width), sizeof(Color));
 
     int startRange = 0, endRange = 0;
 
@@ -2498,7 +2518,7 @@ void ImageDither(Image *image, int rBpp, int gBpp, int bBpp, int aBpp)
         }
 
         // NOTE: Storing the dithered data as unsigned short (16bpp)
-        image->data = (unsigned short *)RL_MALLOC(image->width*image->height*sizeof(unsigned short));
+        image->data = (unsigned short *)RL_CALLOC(image->width*image->height, sizeof(unsigned short));
 
         Color oldPixel = WHITE;
         Color newPixel = WHITE;
@@ -2586,7 +2606,7 @@ void ImageFlipVertical(Image *image)
     else
     {
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
-        unsigned char *flippedData = (unsigned char *)RL_MALLOC(image->width*image->height*bytesPerPixel);
+        unsigned char *flippedData = (unsigned char *)RL_CALLOC(image->width*image->height*bytesPerPixel, 1);
 
         for (int i = (image->height - 1), offsetSize = 0; i >= 0; i--)
         {
@@ -2610,7 +2630,7 @@ void ImageFlipHorizontal(Image *image)
     else
     {
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
-        unsigned char *flippedData = (unsigned char *)RL_MALLOC(image->width*image->height*bytesPerPixel);
+        unsigned char *flippedData = (unsigned char *)RL_CALLOC(image->width*image->height*bytesPerPixel, 1);
 
         for (int y = 0; y < image->height; y++)
         {
@@ -2671,18 +2691,20 @@ void ImageRotate(Image *image, int degrees)
             {
                 for (int x = 0; x < width; x++)
                 {
-                    float oldX = ((x - width/2.0f)*cosRadius + (y - height/2.0f)*sinRadius) + image->width/2.0f;
-                    float oldY = ((y - height/2.0f)*cosRadius - (x - width/2.0f)*sinRadius) + image->height/2.0f;
+                    float oldX = ((x + 0.5f - width/2.0f)*cosRadius + (y + 0.5f - height/2.0f)*sinRadius) + image->width/2.0f - 0.5f;
+                    float oldY = ((y + 0.5f - height/2.0f)*cosRadius - (x + 0.5f - width/2.0f)*sinRadius) + image->height/2.0f - 0.5f;
 
-                    if ((oldX >= 0) && (oldX < image->width) && (oldY >= 0) && (oldY < image->height))
+                    if ((oldX >= -0.5f) && (oldX < image->width - 0.5f) && (oldY >= -0.5f) && (oldY < image->height - 0.5f))
                     {
-                        int x1 = (int)floorf(oldX);
-                        int y1 = (int)floorf(oldY);
+                        float sampleX = (oldX < 0)? 0 : oldX;
+                        float sampleY = (oldY < 0)? 0 : oldY;
+                        int x1 = (int)floorf(sampleX);
+                        int y1 = (int)floorf(sampleY);
                         int x2 = MIN(x1 + 1, image->width - 1);
                         int y2 = MIN(y1 + 1, image->height - 1);
 
-                        float px = oldX - x1;
-                        float py = oldY - y1;
+                        float px = sampleX - x1;
+                        float py = sampleY - y1;
 
                         for (int i = 0; i < bytesPerPixel; i++)
                         {
@@ -2693,7 +2715,7 @@ void ImageRotate(Image *image, int degrees)
 
                             float val = f1*(1 - px)*(1 - py) + f2*px*(1 - py) + f3*(1 - px)*py + f4*px*py;
 
-                            rotatedData[(y*width + x)*bytesPerPixel + i] = (unsigned char)val;
+                            rotatedData[(y*width + x)*bytesPerPixel + i] = (unsigned char)(val + 0.5f);
                         }
                     }
                 }
@@ -2718,7 +2740,7 @@ void ImageRotateCW(Image *image)
     else
     {
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
-        unsigned char *rotatedData = (unsigned char *)RL_MALLOC(image->width*image->height*bytesPerPixel);
+        unsigned char *rotatedData = (unsigned char *)RL_CALLOC(image->width*image->height*bytesPerPixel, 1);
 
         for (int y = 0; y < image->height; y++)
         {
@@ -2750,7 +2772,7 @@ void ImageRotateCCW(Image *image)
     else
     {
         int bytesPerPixel = GetPixelDataSize(1, 1, image->format);
-        unsigned char *rotatedData = (unsigned char *)RL_MALLOC(image->width*image->height*bytesPerPixel);
+        unsigned char *rotatedData = (unsigned char *)RL_CALLOC(image->width*image->height*bytesPerPixel, 1);
 
         for (int y = 0; y < image->height; y++)
         {
@@ -2904,13 +2926,13 @@ void ImageColorBrightness(Image *image, int brightness)
         int cG = pixels[i].g + brightness;
         int cB = pixels[i].b + brightness;
 
-        if (cR < 0) cR = 1;
+        if (cR < 0) cR = 0;
         if (cR > 255) cR = 255;
 
-        if (cG < 0) cG = 1;
+        if (cG < 0) cG = 0;
         if (cG > 255) cG = 255;
 
-        if (cB < 0) cB = 1;
+        if (cB < 0) cB = 0;
         if (cB > 255) cB = 255;
 
         pixels[i].r = (unsigned char)cR;
@@ -2973,7 +2995,7 @@ Color *LoadImageColors(Image image)
 {
     if ((image.width == 0) || (image.height == 0)) return NULL; // Security check
 
-    Color *pixels = (Color *)RL_MALLOC(image.width*image.height*sizeof(Color));
+    Color *pixels = (Color *)RL_CALLOC(image.width*image.height, sizeof(Color));
 
     if (image.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "IMAGE: Pixel data retrieval not supported for compressed image formats");
     else
@@ -3011,9 +3033,9 @@ Color *LoadImageColors(Image image)
                 {
                     unsigned short pixel = ((unsigned short *)image.data)[i];
 
-                    pixels[i].r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*(255/31));
-                    pixels[i].g = (unsigned char)((float)((pixel & 0b0000011111000000) >> 6)*(255/31));
-                    pixels[i].b = (unsigned char)((float)((pixel & 0b0000000000111110) >> 1)*(255/31));
+                    pixels[i].r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*255.0f/31);
+                    pixels[i].g = (unsigned char)((float)((pixel & 0b0000011111000000) >> 6)*255.0f/31);
+                    pixels[i].b = (unsigned char)((float)((pixel & 0b0000000000111110) >> 1)*255.0f/31);
                     pixels[i].a = (unsigned char)((pixel & 0b0000000000000001)*255);
 
                 } break;
@@ -3021,9 +3043,9 @@ Color *LoadImageColors(Image image)
                 {
                     unsigned short pixel = ((unsigned short *)image.data)[i];
 
-                    pixels[i].r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*(255/31));
-                    pixels[i].g = (unsigned char)((float)((pixel & 0b0000011111100000) >> 5)*(255/63));
-                    pixels[i].b = (unsigned char)((float)(pixel & 0b0000000000011111)*(255/31));
+                    pixels[i].r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*255.0f/31);
+                    pixels[i].g = (unsigned char)((float)((pixel & 0b0000011111100000) >> 5)*255.0f/63);
+                    pixels[i].b = (unsigned char)((float)(pixel & 0b0000000000011111)*255.0f/31);
                     pixels[i].a = 255;
 
                 } break;
@@ -3129,7 +3151,7 @@ Color *LoadImagePalette(Image image, int maxPaletteSize, int *colorCount)
 
     if (pixels != NULL)
     {
-        palette = (Color *)RL_MALLOC(maxPaletteSize*sizeof(Color));
+        palette = (Color *)RL_CALLOC(maxPaletteSize, sizeof(Color));
 
         for (int i = 0; i < maxPaletteSize; i++) palette[i] = BLANK;   // Set all colors to BLANK
 
@@ -3255,9 +3277,9 @@ Color GetImageColor(Image image, int x, int y)
             {
                 unsigned short pixel = ((unsigned short *)image.data)[y*image.width + x];
 
-                color.r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*(255/31));
-                color.g = (unsigned char)((float)((pixel & 0b0000011111000000) >> 6)*(255/31));
-                color.b = (unsigned char)((float)((pixel & 0b0000000000111110) >> 1)*(255/31));
+                color.r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*255.0f/31);
+                color.g = (unsigned char)((float)((pixel & 0b0000011111000000) >> 6)*255.0f/31);
+                color.b = (unsigned char)((float)((pixel & 0b0000000000111110) >> 1)*255.0f/31);
                 color.a = (unsigned char)((pixel & 0b0000000000000001)*255);
 
             } break;
@@ -3265,9 +3287,9 @@ Color GetImageColor(Image image, int x, int y)
             {
                 unsigned short pixel = ((unsigned short *)image.data)[y*image.width + x];
 
-                color.r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*(255/31));
-                color.g = (unsigned char)((float)((pixel & 0b0000011111100000) >> 5)*(255/63));
-                color.b = (unsigned char)((float)(pixel & 0b0000000000011111)*(255/31));
+                color.r = (unsigned char)((float)((pixel & 0b1111100000000000) >> 11)*255.0f/31);
+                color.g = (unsigned char)((float)((pixel & 0b0000011111100000) >> 5)*255.0f/63);
+                color.b = (unsigned char)((float)(pixel & 0b0000000000011111)*255.0f/31);
                 color.a = 255;
 
             } break;
@@ -3357,6 +3379,7 @@ Color GetImageColor(Image image, int x, int y)
 // Image drawing functions
 //------------------------------------------------------------------------------------
 // Clear image background with given color
+// NOTE: Current implementation should be faster than alternatives
 void ImageClearBackground(Image *dst, Color color)
 {
     // Security check to avoid program crash
@@ -3383,8 +3406,20 @@ void ImageClearBackground(Image *dst, Color color)
 void ImageDrawPixel(Image *dst, int x, int y, Color color)
 {
     // Security check to avoid program crash
-    if ((dst->data == NULL) || (x < 0) || (x >= dst->width) || (y < 0) || (y >= dst->height)) return;
+    if ((dst->data == NULL) || (x < 0) || (x >= dst->width) || (y < 0) || (y >= dst->height) || (color.a == 0)) return;
 
+    int strideDst = GetPixelDataSize(dst->width, 1, dst->format);
+    int bytesPerPixelDst = strideDst/(dst->width);
+    unsigned char *pDst = (unsigned char *)dst->data + (y*dst->width + x)*bytesPerPixelDst;
+    Color colDst = GetPixelColor(pDst, dst->format);
+    Color colBlend = color;
+
+    // NOTE: Only compute alpha blending if source has alpha to blend
+    if (color.a != 255) colBlend = ColorAlphaBlend(colDst, color, WHITE);
+
+    SetPixelColor(pDst, colBlend, dst->format);
+
+/*
     switch (dst->format)
     {
         case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE:
@@ -3517,6 +3552,7 @@ void ImageDrawPixel(Image *dst, int x, int y, Color color)
         } break;
         default: break;
     }
+*/
 }
 
 // Draw pixel within an image (Vector version)
@@ -3565,7 +3601,7 @@ void ImageDrawLine(Image *dst, int startPosX, int startPosY, int endPosX, int en
 		// Init j with 0.5 in 16-bit fixed point (1 << 15) for better rounding.
         for (int i = 0, j = (1 << 15); i != endVal; i += sgnInc, j += decInc)
         {
-            // Calculate pixel position and draw it
+            // NOTE: Let pixel drawing manage format conversion
             ImageDrawPixel(dst, startPosX + (j >> 16), startPosY + i, color);
         }
     }
@@ -3574,7 +3610,7 @@ void ImageDrawLine(Image *dst, int startPosX, int startPosY, int endPosX, int en
         // If line is more horizontal, iterate over x-axis
         for (int i = 0, j = (1 << 15); i != endVal; i += sgnInc, j += decInc)
         {
-            // Calculate pixel position and draw it
+            // NOTE: Let pixel drawing manage format conversion
             ImageDrawPixel(dst, startPosX + i, startPosY + (j >> 16), color);
         }
     }
@@ -3609,41 +3645,27 @@ void ImageDrawLineEx(Image *dst, Vector2 start, Vector2 end, int thick, Color co
     // Determine if the line is more horizontal or vertical
     if ((dx != 0) && (abs(dy/dx) < 1))
     {
-        // Line is more horizontal
+        // NOTE: Line is more horizontal
 
-        // How many additional lines to draw
-        int wy = thick - 1;
+        int wy = thick - 1; // Additional lines to draw count
 
         // Draw the main line and lower half
-        for (int i = 0; i <= ((wy+1)/2); i++)
-        {
-            ImageDrawLine(dst, x1, y1 + i, x2, y2 + i, color);
-        }
+        for (int i = 0; i <= ((wy + 1)/2); i++) ImageDrawLine(dst, x1, y1 + i, x2, y2 + i, color);
 
         // Draw the upper half
-        for (int i = 1; i <= (wy/2); i++)
-        {
-            ImageDrawLine(dst, x1, y1 - i, x2, y2 - i, color);
-        }
+        for (int i = 1; i <= (wy/2); i++) ImageDrawLine(dst, x1, y1 - i, x2, y2 - i, color);
     }
     else if (dy != 0)
     {
-        // Line is more vertical or perfectly horizontal
+        // NOTE: Line is more vertical or perfectly horizontal
 
-        // How many additional lines to draw
-        int wx = thick - 1;
+        int wx = thick - 1; // Additional lines to draw count
 
-        //Draw the main line and right half
-        for (int i = 0; i <= ((wx+1)/2); i++)
-        {
-            ImageDrawLine(dst, x1 + i, y1, x2 + i, y2, color);
-        }
+        // Draw the main line and right half
+        for (int i = 0; i <= ((wx + 1)/2); i++) ImageDrawLine(dst, x1 + i, y1, x2 + i, y2, color);
 
         // Draw the left half
-        for (int i = 1; i <= (wx/2); i++)
-        {
-            ImageDrawLine(dst, x1 - i, y1, x2 - i, y2, color);
-        }
+        for (int i = 1; i <= (wx/2); i++) ImageDrawLine(dst, x1 - i, y1, x2 - i, y2, color);
     }
 }
 
@@ -3708,7 +3730,11 @@ void ImageDrawTriangle(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, Color col
         {
             // Check if the pixel is inside the triangle using barycentric coordinates
             // If it is, the pixel can be drawn with the given color
-            if ((w1 | w2 | w3) >= 0) ImageDrawPixel(dst, x, y, color);
+            if ((w1 | w2 | w3) >= 0)
+            {
+                // NOTE: Let pixel drawing manage format conversion
+                ImageDrawPixel(dst, x, y, color);
+            }
 
             // Increment the barycentric coordinates for the next pixel
             w1 += w1XStep;
@@ -3791,7 +3817,7 @@ void ImageDrawTriangleGradient(Image *dst, Vector2 v1, Vector2 v2, Vector2 v3, C
                 finalColor.b = (c1.b*aW1 + c2.b*aW2 + c3.b*aW3)/255;
                 finalColor.a = (c1.a*aW1 + c2.a*aW2 + c3.a*aW3)/255;
 
-                // Draw the pixel with the interpolated color
+                // NOTE: Let pixel drawing manage format conversion
                 ImageDrawPixel(dst, x, y, finalColor);
             }
 
@@ -3865,7 +3891,7 @@ void ImageDrawRectangleRec(Image *dst, Rectangle rec, Color color)
     if (rec.width < 0) rec.width = 0;
     if (rec.height < 0) rec.height = 0;
 
-    // Clamp the size the the image bounds
+    // Clamp the size to the image bounds
     if ((rec.x + rec.width) >= dst->width) rec.width = dst->width - rec.x;
     if ((rec.y + rec.height) >= dst->height) rec.height = dst->height - rec.y;
 
@@ -3878,7 +3904,7 @@ void ImageDrawRectangleRec(Image *dst, Rectangle rec, Color color)
 
     int bytesPerPixel = GetPixelDataSize(1, 1, dst->format);
 
-    // Fill in the first pixel of the first row based on image format
+    // NOTE: Let pixel drawing manage format conversion
     ImageDrawPixel(dst, sx, sy, color);
 
     int bytesOffset = ((sy*dst->width) + sx)*bytesPerPixel;
@@ -3973,7 +3999,7 @@ void ImageDrawRectanglePro(Image *dst, Rectangle rec, Vector2 origin, float rota
             if ((localX >= -origin.x) && (localX < (rec.width - origin.x)) &&
                 (localY >= -origin.y) && (localY < (rec.height - origin.y)))
             {
-                // NOTE: Pixel format conversion managed by function
+                // NOTE: Let pixel drawing manage format conversion
                 ImageDrawPixel(dst, x, y, color);
             }
         }
@@ -4041,7 +4067,7 @@ void ImageDrawRectangleGradientEx(Image *dst, Rectangle rec, Color col1, Color c
                 (unsigned char)(col1.a*w1 + col2.a*w2 + col3.a*w3 + col4.a*w4)
             };
 
-            // Using ImageDrawPixel() to let it manage color format conversion
+            // NOTE: Let pixel drawing manage format conversion
             ImageDrawPixel(dst, x, y, color);
         }
     }
@@ -4086,6 +4112,7 @@ void ImageDrawCircleLines(Image *dst, int centerX, int centerY, int radius, Colo
 
     while (y >= x)
     {
+        // NOTE: Let pixel drawing manage format conversion
         ImageDrawPixel(dst, centerX + x, centerY + y, color);
         ImageDrawPixel(dst, centerX - x, centerY + y, color);
         ImageDrawPixel(dst, centerX + x, centerY - y, color);
@@ -4155,7 +4182,7 @@ void ImageDrawCircleGradient(Image *dst, Vector2 center, float radius, Color inn
                 (unsigned char)(inner.a + (outer.a - inner.a)*t)
             };
 
-            // NOTE: Pixel format conversion managed by function
+            // NOTE: Let pixel drawing manage format conversion
             ImageDrawPixel(dst, x, y, color);
         }
     }
@@ -4166,211 +4193,160 @@ void ImageDrawImage(Image *dst, Image src, int posX, int posY, Color tint)
 {
     Rectangle srcRec = { 0.0f, 0.0f, (float)src.width, (float)src.height };
     Rectangle dstRec = { (float)posX, (float)posY, srcRec.width, srcRec.height };
+
     ImageDrawImagePro(dst, src, srcRec, dstRec, (Vector2){ 0 }, 0.0f, tint);
 }
 
 // Draw an image with scaling and rotation within an image
-// NOTE: Rotation applied from top-left corner origin
+// NOTE: Rotation applied from top-left corner as origin (same as DrawTexturEx())
 void ImageDrawImageEx(Image *dst, Image src, Vector2 position, float rotation, float scale, Color tint)
 {
-    // Security checks to avoid program crash
-    if ((dst == NULL) || (dst->data == NULL) || (dst->width <= 0) || (dst->height <= 0) || (src.width <= 0) || (src.height <= 0)) return;
+    Rectangle srcRec = { 0.0f, 0.0f, (float)src.width, (float)src.height };
+    Rectangle dstRec = { position.x, position.y, (float)src.width*scale, (float)src.height*scale };
+    Vector2 origin = { 0.0f, 0.0f };
 
-    float cosA = cosf(rotation*DEG2RAD);
-    float sinA = sinf(rotation*DEG2RAD);
-
-    // Rotate around the source image top-left corner
-    float cornersX[4] = { 0.0f, src.width*scale, src.width*scale, 0.0f };
-    float cornersY[4] = { 0.0f, 0.0f, src.height*scale, src.height*scale };
-
-    float minX = 65536;
-    float minY = 65536;
-    float maxX = -65536;
-    float maxY = -65536;
-
-    // Calculate the rotated bounding box
-    for (int i = 0; i < 4; i++)
-    {
-        float rx = cornersX[i]*cosA - cornersY[i]*sinA;
-        float ry = cornersX[i]*sinA + cornersY[i]*cosA;
-
-        rx += position.x;
-        ry += position.y;
-
-        if (rx < minX) minX = rx;
-        if (ry < minY) minY = ry;
-        if (rx > maxX) maxX = rx;
-        if (ry > maxY) maxY = ry;
-    }
-
-    int x0 = (int)floorf(minX);
-    int y0 = (int)floorf(minY);
-    int x1 = (int)ceilf(maxX);
-    int y1 = (int)ceilf(maxY);
-
-    // Limit drawing to destination bounds
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 > dst->width) x1 = dst->width;
-    if (y1 > dst->height) y1 = dst->height;
-
-    // Safety check
-    if ((x0 >= x1) || (y0 >= y1)) return;
-
-    for (int y = y0; y < y1; y++)
-    {
-        for (int x = x0; x < x1; x++)
-        {
-            // Destination pixel center relative to image position
-            float dx = (x + 0.5f) - position.x;
-            float dy = (y + 0.5f) - position.y;
-
-            // Inverse-rotate into the scaled source space
-            float sx = dx*cosA + dy*sinA;
-            float sy = -dx*sinA + dy*cosA;
-
-            // Revert scaling
-            sx /= scale;
-            sy /= scale;
-
-            // Skip pixels outside the source image
-            if ((sx < 0.0f) || (sy < 0.0f) || (sx >= src.width) || (sy >= src.height)) continue;
-
-            // Nearest-neighbor source sampling
-            int srcX = (int)sx;
-            int srcY = (int)sy;
-
-            Color srcColor = GetImageColor(src, srcX, srcY);
-
-            // Skip fully transparent pixels
-            if (srcColor.a == 0) continue;
-
-            // Read destination pixel and blend source over it, applying tint
-            // NOTE: ColorAlphaBlend() takes destination alpha into account,
-            // same as ImageDrawImagePro(), required to draw on transparent images
-            Color dstColor = GetImageColor(*dst, x, y);
-
-            ImageDrawPixel(dst, x, y, ColorAlphaBlend(dstColor, srcColor, tint));
-        }
-    }
+    ImageDrawImagePro(dst, src, srcRec, dstRec, origin, rotation, tint);
 }
 
 // Draw a part of an image defined by a rectangle within an image
 void ImageDrawImageRec(Image *dst, Image src, Rectangle srcRec, Vector2 position, Color tint)
 {
     Rectangle dstRec = { position.x, position.y, srcRec.width, srcRec.height };
+
     ImageDrawImagePro(dst, src, srcRec, dstRec, (Vector2){ 0 }, 0.0f, tint);
 }
 
 // Draw a part of an image defined by a rectangle into destination rectangle, with scaling and rotation, within an image
-// TODO: REVIEW: ImageDrawImagePro(), implement origin and rotation for image drawing
 void ImageDrawImagePro(Image *dst, Image src, Rectangle srcRec, Rectangle dstRec, Vector2 origin, float rotation, Color tint)
 {
+    // This blitting method is quite fast! The process followed is:
+    // for every pixel -> [get_src_format/get_dst_format -> blend -> format_to_dst]
+    // Some optimization considered:
+    //    [x] Avoid creating source copy if not required (no resize required)
+    //    [x] Optimize ImageResize() for pixel format (alternative: ImageResizeNN())
+    //    [x] Optimize ColorAlphaBlend() to avoid processing (alpha = 0) and (alpha = 1)
+    //    [x] Optimize ColorAlphaBlend() for faster operations (maybe avoiding divs?)
+    //    [x] Consider fast path: no alpha blending required cases (src has no alpha, tint is WHITE)
+    //    [x] Consider fast path: same src/dst format with no alpha -> direct line copy
+    //    [-] GetPixelColor(): Get Vector4 instead of Color, easier for ColorAlphaBlend()
+    //    [-] Support 16bit and 32bit (float) channels drawing
+
     // Security checks to avoid program crash
-    if ((dst == NULL) || (dst->data == NULL) || (dst->width == 0) || (dst->height == 0) ||
-        (src.data == NULL) || (src.width == 0) || (src.height == 0)) return;
+    if ((dst == NULL) || (dst->data == NULL) || (dst->width <= 0) || (dst->height <= 0) ||
+        (src.data == NULL) || (src.width <= 0) || (src.height <= 0)) return;
 
-    if (dst->format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "Image drawing not supported for compressed formats");
-    else
+    if ((dst->format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) || (src.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB))
     {
-        Image srcMod = { 0 };       // Source copy (in case it was required)
-        Image *srcPtr = &src;       // Pointer to source image
-        bool useSrcMod = false;     // Track source copy required
+        TRACELOG(LOG_WARNING, "Image drawing not supported for compressed formats");
+        return;
+    }
 
-        // Source rectangle out-of-bounds security checks
-        if (srcRec.x < 0) { srcRec.width += srcRec.x; srcRec.x = 0; }
-        if (srcRec.y < 0) { srcRec.height += srcRec.y; srcRec.y = 0; }
-        if ((srcRec.x + srcRec.width) > src.width) srcRec.width = src.width - srcRec.x;
-        if ((srcRec.y + srcRec.height) > src.height) srcRec.height = src.height - srcRec.y;
+    Image imSrcScaled = { 0 };  // Imge source copy (in case it requires scaling)
+    Image *imSrcPtr = &src;     // Pointer to source image to use
+    bool useSrcScaled = false;  // Flag to use scaled source image
 
-        // Check if source rectangle needs to be resized to destination rectangle
-        // In that case, make a copy of source, and apply all required transform
-        if (((int)srcRec.width != (int)dstRec.width) || ((int)srcRec.height != (int)dstRec.height))
-        {
-            srcMod = ImageFromImage(src, srcRec); // Create image from another image
-            ImageResize(&srcMod, (int)dstRec.width, (int)dstRec.height); // Resize to destination rectangle
-            srcRec = (Rectangle){ 0, 0, (float)srcMod.width, (float)srcMod.height };
+    // Source rectangle out-of-bounds security checks
+    // NOTE: Source rectangle is cropped to valid rectangle
+    if (srcRec.x < 0) { srcRec.width += srcRec.x; srcRec.x = 0; }
+    if (srcRec.y < 0) { srcRec.height += srcRec.y; srcRec.y = 0; }
+    if ((srcRec.x + srcRec.width) > src.width) srcRec.width = src.width - srcRec.x;
+    if ((srcRec.y + srcRec.height) > src.height) srcRec.height = src.height - srcRec.y;
 
-            srcPtr = &srcMod;
-            useSrcMod = true;
-        }
+    // NOTE: Destination rectangle limits are checked independently on each rotated/unrotated draw path
 
+    // Check if source rectangle needs to be resized to destination rectangle
+    // In that case, make a copy of source, and apply all required transform
+    if (((int)srcRec.width != (int)dstRec.width) || ((int)srcRec.height != (int)dstRec.height))
+    {
+        imSrcScaled = ImageFromImage(src, srcRec); // Create image from another image
+        ImageResize(&imSrcScaled, (int)dstRec.width, (int)dstRec.height); // Resize to destination rectangle
+        srcRec = (Rectangle){ 0, 0, (float)imSrcScaled.width, (float)imSrcScaled.height };
+
+        imSrcPtr = &imSrcScaled;
+        useSrcScaled = true;
+    }
+
+    // Origin is considered as an offset from top-left corner
+    // of source image on destination position
+    dstRec.x -= origin.x;
+    dstRec.y -= origin.y;
+
+    // Fast path: Avoid blend if source has no alpha and tint is WHITE
+    // TODO: Tint actually breaks the pourpose of this blending fast-path,
+    // maybe it can be considered in some other better way...
+    bool blendRequired = true;
+    if ((tint.r == 255) && (tint.g == 255) && (tint.b == 255) && (tint.a == 255) &&
+        ((imSrcPtr->format == PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) ||
+        (imSrcPtr->format == PIXELFORMAT_UNCOMPRESSED_R5G6B5) ||
+        (imSrcPtr->format == PIXELFORMAT_UNCOMPRESSED_R8G8B8) ||
+        (imSrcPtr->format == PIXELFORMAT_UNCOMPRESSED_R32) ||
+        (imSrcPtr->format == PIXELFORMAT_UNCOMPRESSED_R32G32B32) ||
+        (imSrcPtr->format == PIXELFORMAT_UNCOMPRESSED_R16) ||
+        (imSrcPtr->format == PIXELFORMAT_UNCOMPRESSED_R16G16B16))) blendRequired = false;
+
+    int strideDst = GetPixelDataSize(dst->width, 1, dst->format);
+    int bytesPerPixelDst = strideDst/(dst->width);
+
+    int strideSrc = GetPixelDataSize(imSrcPtr->width, 1, imSrcPtr->format);
+    int bytesPerPixelSrc = strideSrc/(imSrcPtr->width);
+
+    // When blitting axis-aligned images (no rotation), data can be moved by sequential-access by lines
+    // but if rotation is required data needs to be moved pixel by pixel, calculating dst pixel position by rotation,
+    // so it requires a different (slower) approach
+    if (!rotation)
+    {
         // Destination rectangle out-of-bounds security checks
-        if (dstRec.x < 0)
-        {
-            srcRec.x -= dstRec.x;
-            srcRec.width += dstRec.x;
-            dstRec.x = 0;
-        }
+        // NOTE: Destination rectangle is cropped to valid rectangle
+        if (dstRec.x < 0) { srcRec.x -= dstRec.x; srcRec.width += dstRec.x; dstRec.x = 0; }
         else if ((dstRec.x + srcRec.width) > dst->width) srcRec.width = dst->width - dstRec.x;
-
-        if (dstRec.y < 0)
-        {
-            srcRec.y -= dstRec.y;
-            srcRec.height += dstRec.y;
-            dstRec.y = 0;
-        }
+        if (dstRec.y < 0) { srcRec.y -= dstRec.y; srcRec.height += dstRec.y; dstRec.y = 0; }
         else if ((dstRec.y + srcRec.height) > dst->height) srcRec.height = dst->height - dstRec.y;
 
+        // Validate source rectangle to not be bigger than destination image size
         if (dst->width < srcRec.width) srcRec.width = (float)dst->width;
         if (dst->height < srcRec.height) srcRec.height = (float)dst->height;
 
-        // This blitting method is quite fast! The process followed is:
-        // for every pixel -> [get_src_format/get_dst_format -> blend -> format_to_dst]
-        // Some optimization ideas:
-        //    [x] Avoid creating source copy if not required (no resize required)
-        //    [x] Optimize ImageResize() for pixel format (alternative: ImageResizeNN())
-        //    [x] Optimize ColorAlphaBlend() to avoid processing (alpha = 0) and (alpha = 1)
-        //    [x] Optimize ColorAlphaBlend() for faster operations (maybe avoiding divs?)
-        //    [x] Consider fast path: no alpha blending required cases (src has no alpha)
-        //    [x] Consider fast path: same src/dst format with no alpha -> direct line copy
-        //    [-] GetPixelColor(): Get Vector4 instead of Color, easier for ColorAlphaBlend()
-        //    [-] Support 16bit and 32bit (float) channels drawing
+        // Destination rectangle fully outside destination image, nothing to draw
+        if ((srcRec.width <= 0) || (srcRec.height <= 0))
+        {
+            if (useSrcScaled) UnloadImage(imSrcScaled);
+            return;
+        }
 
+        unsigned char *pSrcBase = (unsigned char *)imSrcPtr->data + ((int)srcRec.y*imSrcPtr->width + (int)srcRec.x)*bytesPerPixelSrc;
+        unsigned char *pDstBase = (unsigned char *)dst->data + ((int)dstRec.y*dst->width + (int)dstRec.x)*bytesPerPixelDst;
+
+        // Colors for pixel color blending
         Color colSrc = { 0 };
         Color colDst = { 0 };
         Color colBlend = { 0 };
-        bool blendRequired = true;
-
-        // Fast path: Avoid blend if source has no alpha to blend
-        if ((tint.a == 255) &&
-            ((srcPtr->format == PIXELFORMAT_UNCOMPRESSED_GRAYSCALE) ||
-            (srcPtr->format == PIXELFORMAT_UNCOMPRESSED_R5G6B5) ||
-            (srcPtr->format == PIXELFORMAT_UNCOMPRESSED_R8G8B8) ||
-            (srcPtr->format == PIXELFORMAT_UNCOMPRESSED_R32) ||
-            (srcPtr->format == PIXELFORMAT_UNCOMPRESSED_R32G32B32) ||
-            (srcPtr->format == PIXELFORMAT_UNCOMPRESSED_R16) ||
-            (srcPtr->format == PIXELFORMAT_UNCOMPRESSED_R16G16B16)))
-            blendRequired = false;
-
-        int strideDst = GetPixelDataSize(dst->width, 1, dst->format);
-        int bytesPerPixelDst = strideDst/(dst->width);
-
-        int strideSrc = GetPixelDataSize(srcPtr->width, 1, srcPtr->format);
-        int bytesPerPixelSrc = strideSrc/(srcPtr->width);
-
-        unsigned char *pSrcBase = (unsigned char *)srcPtr->data + ((int)srcRec.y*srcPtr->width + (int)srcRec.x)*bytesPerPixelSrc;
-        unsigned char *pDstBase = (unsigned char *)dst->data + ((int)dstRec.y*dst->width + (int)dstRec.x)*bytesPerPixelDst;
 
         for (int y = 0; y < (int)srcRec.height; y++)
         {
             unsigned char *pSrc = pSrcBase;
             unsigned char *pDst = pDstBase;
 
-            // Fast path: Avoid moving pixel by pixel if no blend required and same format
-            if (!blendRequired && (srcPtr->format == dst->format)) memcpy(pDst, pSrc, (int)(srcRec.width)*bytesPerPixelSrc);
+            // Fast path: move src data line by line (width)
+            // NOTE: Only if no blend required, no rotation and same pixel format
+            if (!blendRequired && (rotation == 0.0f) && (imSrcPtr->format == dst->format)) memcpy(pDst, pSrc, (int)(srcRec.width)*bytesPerPixelSrc);
             else
             {
+                // Slow path: moving pixel by pixel
                 for (int x = 0; x < (int)srcRec.width; x++)
                 {
-                    colSrc = GetPixelColor(pSrc, srcPtr->format);
-                    colDst = GetPixelColor(pDst, dst->format);
+                    colSrc = GetPixelColor(pSrc, imSrcPtr->format);
 
-                    // Fast path: Avoid blend if source has no alpha to blend
-                    if (blendRequired) colBlend = ColorAlphaBlend(colDst, colSrc, tint);
-                    else colBlend = colSrc;
+                    // NOTE: Only process non-transparent pixels
+                    if (colSrc.a > 0)
+                    {
+                        colDst = GetPixelColor(pDst, dst->format);
 
-                    SetPixelColor(pDst, colBlend, dst->format);
+                        // Fast path: Avoid blend if source has no alpha to blend and tint is WHITE
+                        if (blendRequired) colBlend = ColorAlphaBlend(colDst, colSrc, tint);
+                        else colBlend = colSrc;
+
+                        SetPixelColor(pDst, colBlend, dst->format);
+                    }
 
                     pDst += bytesPerPixelDst;
                     pSrc += bytesPerPixelSrc;
@@ -4380,41 +4356,151 @@ void ImageDrawImagePro(Image *dst, Image src, Rectangle srcRec, Rectangle dstRec
             pSrcBase += strideSrc;
             pDstBase += strideDst;
         }
+    }
+    else // Rotation required
+    {
+        float cosRotation = cosf(rotation*DEG2RAD);
+        float sinRotation = sinf(rotation*DEG2RAD);
 
-        if (useSrcMod) UnloadImage(srcMod);     // Unload source modified image
+        // Rotation origin in destination/image coordinates
+        // origin is relative to dstRec top-left corner
+        float pivotX = dstRec.x + origin.x;
+        float pivotY = dstRec.y + origin.y;
 
-        if ((dst->mipmaps > 1) && (src.mipmaps > 1))
+        // Calculate the four corners of dstRec relative to origin
+        float cornerX[4] = { -origin.x, dstRec.width - origin.x, dstRec.width - origin.x, -origin.x };
+        float cornerY[4] = { -origin.y, -origin.y, dstRec.height - origin.y, dstRec.height - origin.y };
+
+        // Calculate the axis-aligned bounding box of the rotated destination rectangle
+        // NOTE: It will be used to limit the pixel drawing area
+        float minX = 65536;
+        float minY = 65536;
+        float maxX = -65536;
+        float maxY = -65536;
+
+        for (int i = 0; i < 4; i++)
         {
-            Image mipmapDst = *dst;
-            mipmapDst.data = (char *)mipmapDst.data + GetPixelDataSize(mipmapDst.width, mipmapDst.height, mipmapDst.format);
-            mipmapDst.width /= 2;
-            mipmapDst.height /= 2;
-            mipmapDst.mipmaps--;
+            float x = cornerX[i]*cosRotation - cornerY[i]*sinRotation;
+            float y = cornerX[i]*sinRotation + cornerY[i]*cosRotation;
 
-            Image mipmapSrc = src;
-            mipmapSrc.data = (char *)mipmapSrc.data + GetPixelDataSize(mipmapSrc.width, mipmapSrc.height, mipmapSrc.format);
-            mipmapSrc.width /= 2;
-            mipmapSrc.height /= 2;
-            mipmapSrc.mipmaps--;
+            x += pivotX;
+            y += pivotY;
 
-            Rectangle mipmapSrcRec = srcRec;
-            mipmapSrcRec.width /= 2;
-            mipmapSrcRec.height /= 2;
-            mipmapSrcRec.x /= 2;
-            mipmapSrcRec.y /= 2;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+        }
 
-            Rectangle mipmapDstRec = dstRec;
-            mipmapDstRec.width /= 2;
-            mipmapDstRec.height /= 2;
-            mipmapDstRec.x /= 2;
-            mipmapDstRec.y /= 2;
+        // Convert bounding box to pixel coordinates
+        int x0 = (int)floorf(minX);
+        int y0 = (int)floorf(minY);
+        int x1 = (int)ceilf(maxX);
+        int y1 = (int)ceilf(maxY);
 
-            ImageDrawImagePro(&mipmapDst, mipmapSrc, mipmapSrcRec, mipmapDstRec, (Vector2){ 0 }, 0.0f, tint);
+        // Clip bounding box to destination image
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > dst->width) x1 = dst->width;
+        if (y1 > dst->height) y1 = dst->height;
+        if ((x0 >= x1) || (y0 >= y1))
+        {
+            if (useSrcScaled) UnloadImage(imSrcScaled);
+            return;
+        }
+
+        // Colors for pixel color blending
+        Color colSrc = { 0 };
+        Color colDst = { 0 };
+        Color colBlend = { 0 };
+
+        // Process every pixel from source image, only inside computed bounds
+        for (int y = y0; y < y1; y++)
+        {
+            for (int x = x0; x < x1; x++)
+            {
+                // Pixel center relative to the rotation pivot
+                float dx = ((float)x + 0.5f) - pivotX;
+                float dy = ((float)y + 0.5f) - pivotY;
+
+                // Inverse rotation
+                // This gives coordinates in the unrotated destination rectangle
+                float rotatedX = dx*cosRotation + dy*sinRotation;
+                float rotatedY = -dx*sinRotation + dy*cosRotation;
+
+                // Convert from pivot-relative coordinates to dstRec-relative coordinates
+                float finalX = rotatedX + origin.x;
+                float finalY = rotatedY + origin.y;
+
+                // Check if pixel lies inside dstRec, if not just move to next pixel
+                if ((finalX < 0.0f) || (finalY < 0.0f) || (finalX >= dstRec.width) || (finalY >= dstRec.height)) continue;
+
+                // Convert destination rectangle coordinates into normalized source-rectangle coordinates
+                float u = finalX/dstRec.width;
+                float v = finalY/dstRec.height;
+
+                // Convert to source image coordinates
+                int sourceX = (int)(srcRec.x + u*srcRec.width);
+                int sourceY = (int)(srcRec.y + v*srcRec.height);
+                if ((sourceX < 0) || (sourceX >= imSrcPtr->width) || (sourceY < 0) || (sourceY >= imSrcPtr->height)) continue;
+
+                unsigned char *pSrc = (unsigned char *)imSrcPtr->data + (sourceY*imSrcPtr->width + sourceX)*bytesPerPixelSrc;
+                unsigned char *pDst = (unsigned char *)dst->data + (y*dst->width + x)*bytesPerPixelDst;
+
+                colSrc = GetPixelColor(pSrc, imSrcPtr->format);
+                if (colSrc.a == 0) continue; // Skip fully transparent pixels
+                colDst = GetPixelColor(pDst, dst->format);
+
+                // NOTE: Only compute alpha blending if source has alpha to blend
+                if (blendRequired) colBlend = ColorAlphaBlend(colDst, colSrc, tint);
+                else colBlend = colSrc;
+
+                SetPixelColor(pDst, colBlend, dst->format);
+            }
         }
     }
+
+    if (useSrcScaled) UnloadImage(imSrcScaled);     // Unload source modified image
+
+/*
+    // Process all image mipmaps if available
+    // NOTE: This step can be probably omitted if considering Image API to be a simple 2D rasterizer,
+    // commenting code but laving it here as reference, in case it could be needed in a future
+    if ((dst->mipmaps > 1) && (src.mipmaps > 1))
+    {
+        Image imMipmapDst = *dst;
+        imMipmapDst.data = (char *)imMipmapDst.data + GetPixelDataSize(imMipmapDst.width, imMipmapDst.height, imMipmapDst.format);
+        imMipmapDst.width /= 2;
+        imMipmapDst.height /= 2;
+        imMipmapDst.mipmaps--;
+
+        Image imMipmapSrc = src;
+        imMipmapSrc.data = (char *)imMipmapSrc.data + GetPixelDataSize(imMipmapSrc.width, imMipmapSrc.height, imMipmapSrc.format);
+        imMipmapSrc.width /= 2;
+        imMipmapSrc.height /= 2;
+        imMipmapSrc.mipmaps--;
+
+        Rectangle mipmapSrcRec = srcRec;
+        mipmapSrcRec.width /= 2;
+        mipmapSrcRec.height /= 2;
+        mipmapSrcRec.x /= 2;
+        mipmapSrcRec.y /= 2;
+
+        Rectangle mipmapDstRec = dstRec;
+        mipmapDstRec.width /= 2;
+        mipmapDstRec.height /= 2;
+        mipmapDstRec.x /= 2;
+        mipmapDstRec.y /= 2;
+
+        // WARNING: Calling this same function recursively to process each mipmap, this could be very slow
+        // NOTE: Alternatively, mipmaps could be automatically regenerated at user side (if not custom mipmaps)
+        ImageDrawImagePro(&imMipmapDst, imMipmapSrc, mipmapSrcRec, mipmapDstRec, (Vector2){ 0 }, 0.0f, tint);
+    }
+*/
 }
 
 // Draw text (default font) within an image (destination)
+// WARNING: Requires module: rtext
 void ImageDrawText(Image *dst, const char *text, int posX, int posY, int fontSize, Color color)
 {
 #if SUPPORT_MODULE_RTEXT
@@ -4422,7 +4508,7 @@ void ImageDrawText(Image *dst, const char *text, int posX, int posY, int fontSiz
     if (GetFontDefault().texture.id == 0) LoadFontDefault();
 
     Vector2 position = { (float)posX, (float)posY };
-    ImageDrawTextEx(dst, GetFontDefault(), text, position, (float)fontSize, 1.0f, color);   // WARNING: Module required: rtext
+    ImageDrawTextEx(dst, GetFontDefault(), text, position, (float)fontSize, 1.0f, color);
 #else
     TRACELOG(LOG_WARNING, "IMAGE: ImageDrawText() requires module: rtext");
 #endif
@@ -4431,20 +4517,20 @@ void ImageDrawText(Image *dst, const char *text, int posX, int posY, int fontSiz
 // Draw text (custom sprite font) within an image (destination)
 void ImageDrawTextEx(Image *dst, Font font, const char *text, Vector2 position, float fontSize, float spacing, Color tint)
 {
-    Image imText = ImageTextEx(font, text, fontSize, spacing, tint);
-
-    Rectangle srcRec = { 0.0f, 0.0f, (float)imText.width, (float)imText.height };
-    Rectangle dstRec = { position.x, position.y, (float)imText.width, (float)imText.height };
-
-    ImageDrawImagePro(dst, imText, srcRec, dstRec, (Vector2){ 0 }, 0.0f, WHITE);
-
-    UnloadImage(imText);
+    ImageDrawTextPro(dst, font, text, position, (Vector2){ 0 }, 0.0f, fontSize, spacing, tint);
 }
 
 // Draw text using Font and pro parameters (rotation)
 void ImageDrawTextPro(Image *dst, Font font, const char *text, Vector2 position, Vector2 origin, float rotation, float fontSize, float spacing, Color tint)
 {
-    // TODO: NEW: Implement ImageDrawTextPro()
+    Image imText = ImageTextEx(font, text, fontSize, spacing, tint);
+
+    Rectangle srcRec = { 0.0f, 0.0f, (float)imText.width, (float)imText.height };
+    Rectangle dstRec = { position.x, position.y, (float)imText.width, (float)imText.height };
+
+    ImageDrawImagePro(dst, imText, srcRec, dstRec, origin, rotation, WHITE);
+
+    UnloadImage(imText);
 }
 
 //------------------------------------------------------------------------------------
@@ -4487,55 +4573,128 @@ Texture2D LoadTextureFromImage(Image image)
 }
 
 // Load cubemap from image, multiple image cubemap layouts supported
+// NOTE: Target layout expected is a CUBEMAP_LAYOUT_LINE_VERTICAL,
+// if provided image does not follow this layout, a new image is generated and loaded
 TextureCubemap LoadTextureCubemap(Image image, int layout)
 {
-    TextureCubemap cubemap = { 0 };
+    TextureCubemap texCubemap = { 0 };
 
     if (layout == CUBEMAP_LAYOUT_AUTO_DETECT) // Try to automatically guess layout type
     {
         // Check image width/height to determine the type of cubemap provided
         if (image.width > image.height)
         {
-            if ((image.width/6) == image.height) { layout = CUBEMAP_LAYOUT_LINE_HORIZONTAL; cubemap.width = image.width/6; }
-            else if ((image.width/4) == (image.height/3)) { layout = CUBEMAP_LAYOUT_CROSS_FOUR_BY_THREE; cubemap.width = image.width/4; }
+            if ((image.width/6) == image.height) { layout = CUBEMAP_LAYOUT_LINE_HORIZONTAL; texCubemap.width = image.width/6; }
+            else if ((image.width/4) == (image.height/3)) { layout = CUBEMAP_LAYOUT_CROSS_FOUR_BY_THREE; texCubemap.width = image.width/4; }
         }
         else if (image.height > image.width)
         {
-            if ((image.height/6) == image.width) { layout = CUBEMAP_LAYOUT_LINE_VERTICAL; cubemap.width = image.height/6; }
-            else if ((image.width/3) == (image.height/4)) { layout = CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR; cubemap.width = image.width/3; }
+            if ((image.height/6) == image.width) { layout = CUBEMAP_LAYOUT_LINE_VERTICAL; texCubemap.width = image.height/6; }
+            else if ((image.width/3) == (image.height/4)) { layout = CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR; texCubemap.width = image.width/3; }
+        }
+        else if (image.width == image.height*2)
+        {
+            // NOTE: Considering equirectangular 360º image, usually 2:1 width-to-height aspect ratio
+            layout = CUBEMAP_LAYOUT_PANORAMA;
+            texCubemap.width = image.width/4;
         }
     }
     else
     {
-        if (layout == CUBEMAP_LAYOUT_LINE_VERTICAL) cubemap.width = image.height/6;
-        if (layout == CUBEMAP_LAYOUT_LINE_HORIZONTAL) cubemap.width = image.width/6;
-        if (layout == CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR) cubemap.width = image.width/3;
-        if (layout == CUBEMAP_LAYOUT_CROSS_FOUR_BY_THREE) cubemap.width = image.width/4;
+        if (layout == CUBEMAP_LAYOUT_LINE_VERTICAL) texCubemap.width = image.height/6;
+        if (layout == CUBEMAP_LAYOUT_LINE_HORIZONTAL) texCubemap.width = image.width/6;
+        if (layout == CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR) texCubemap.width = image.width/3;
+        if (layout == CUBEMAP_LAYOUT_CROSS_FOUR_BY_THREE) texCubemap.width = image.width/4;
     }
 
-    cubemap.height = cubemap.width;
+    texCubemap.height = texCubemap.width;
 
     // Layout provided or already auto-detected
     if (layout != CUBEMAP_LAYOUT_AUTO_DETECT)
     {
-        int size = cubemap.width;
+        int size = texCubemap.width;
 
-        Image faces = { 0 };                // Vertical column image
-        Rectangle faceRecs[6] = { 0 };      // Face source rectangles
-
-        for (int i = 0; i < 6; i++) faceRecs[i] = (Rectangle){ 0, 0, (float)size, (float)size };
+        Image imFaces = { 0 };              // Vertical column image
 
         if (layout == CUBEMAP_LAYOUT_LINE_VERTICAL)
         {
-            faces = ImageCopy(image);       // Image data already follows expected convention
+            imFaces = ImageCopy(image);     // Image data already follows expected convention
         }
-        /*else if (layout == CUBEMAP_LAYOUT_PANORAMA)
+        else if (layout == CUBEMAP_LAYOUT_PANORAMA)
         {
-            // TODO: Implement panorama by converting image to square faces...
-            // REF: https://github.com/denivip/panorama/blob/master/panorama.cpp
-        } */
+            imFaces = GenImageColor(size, size*6, MAGENTA);
+
+            Image imCopy = ImageCopy(image);
+            ImageFormat(&imCopy, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8);
+
+            // Generate image faces from equirectangular panorama image
+            for (int face = 0; face < 6; face++)
+            {
+                Image imFace = GenImageColor(size, size, BLACK);
+
+                // Compute face pixel colors from panorama image, reverting the projection
+                for (int y = 0; y < size; y++)
+                {
+                    for (int x = 0; x < size; x++)
+                    {
+                        // Normalized face coordinates
+                        float u = 2.0f*(x + 0.5f)/size - 1.0f;
+                        float v = 2.0f*(y + 0.5f)/size - 1.0f;
+
+                        float dx = 0.0f;
+                        float dy = 0.0f;
+                        float dz = 0.0f;
+
+                        if (face == 0) { dx = 1; dy = -v; dz = -u; }
+                        else if (face == 1) { dx = -1; dy = -v; dz = u; }
+                        else if (face == 2) { dx = u; dy = 1; dz = v; }
+                        else if (face == 3) { dx = u; dy = -1; dz = -v; }
+                        else if (face == 4) { dx = u; dy = -v; dz =  1; }
+                        else if (face == 5) { dx = -u; dy = -v; dz = -1; }
+
+                        float len = sqrtf(dx*dx + dy*dy + dz*dz);
+                        dx /= len; dy /= len; dz /= len;
+
+                        // Direction to equirectangular coordinates
+                        float lon = atan2f(dx, dz);
+                        float lat = asinf(dy);
+
+                        float sx = (lon/(2.0f*PI) + 0.5f)*image.width;
+                        float sy = (0.5f - lat/PI)*image.height;
+
+                        int ix = (int)sx;
+                        int iy = (int)sy;
+
+                        ix = (ix%image.width + image.width)%image.width;
+                        if (iy < 0) iy = 0;
+                        if (iy >= image.height) iy = image.height - 1;
+
+                        // Get source and destination pixel indices
+                        int si = (iy*image.width + ix)*4;
+                        int di = (y*size + x)*4;
+
+                        // Write color data to one face image
+                        // WARNING: Generating face image as RGBA for convenience
+                        ((unsigned char *)imFace.data)[di + 0] = ((unsigned char *)imCopy.data)[si + 0];
+                        ((unsigned char *)imFace.data)[di + 1] = ((unsigned char *)imCopy.data)[si + 1];
+                        ((unsigned char *)imFace.data)[di + 2] = ((unsigned char *)imCopy.data)[si + 2];
+                        ((unsigned char *)imFace.data)[di + 3] = ((unsigned char *)imCopy.data)[si + 3];
+
+                        // Draw face over imFaces, following target layout
+                        ImageDrawImage(&imFaces, imFace, 0, face*size, WHITE);
+
+                        UnloadImage(imFace);
+                    }
+                }
+            }
+
+            UnloadImage(imCopy);
+        }
         else
         {
+            Rectangle faceRecs[6] = { 0 };  // Face source rectangles
+            for (int i = 0; i < 6; i++) faceRecs[i] = (Rectangle){ 0, 0, (float)size, (float)size };
+
             if (layout == CUBEMAP_LAYOUT_LINE_HORIZONTAL) for (int i = 0; i < 6; i++) faceRecs[i].x = (float)size*i;
             else if (layout == CUBEMAP_LAYOUT_CROSS_THREE_BY_FOUR)
             {
@@ -4558,37 +4717,37 @@ TextureCubemap LoadTextureCubemap(Image image, int layout)
 
             // Convert image data to 6 faces in a vertical column, that's the optimum layout for loading
             // NOTE: Image formatting does not work with compressed textures
-            faces = GenImageColor(size, size*6, MAGENTA);
-            ImageFormat(&faces, image.format);
+            imFaces = GenImageColor(size, size*6, MAGENTA);
+            ImageFormat(&imFaces, image.format);
 
-            Image mipmapped = ImageCopy(image);
+            Image imMipmapped = ImageCopy(image);
             if (image.mipmaps > 1)
             {
-                ImageMipmaps(&mipmapped);
-                ImageMipmaps(&faces);
+                ImageMipmaps(&imMipmapped);
+                ImageMipmaps(&imFaces);
             }
 
-            for (int i = 0; i < 6; i++) ImageDrawImagePro(&faces, mipmapped, faceRecs[i], (Rectangle){ 0, (float)size*i, (float)size, (float)size }, (Vector2){ 0 }, 0.0f, WHITE);
+            for (int i = 0; i < 6; i++) ImageDrawImagePro(&imFaces, imMipmapped, faceRecs[i], (Rectangle){ 0, (float)size*i, (float)size, (float)size }, (Vector2){ 0 }, 0.0f, WHITE);
 
-            UnloadImage(mipmapped);
+            UnloadImage(imMipmapped);
         }
 
         // NOTE: Cubemap data is expected to be provided as 6 images in a single data array,
         // one after the other (that's a vertical image), following convention: +X, -X, +Y, -Y, +Z, -Z
-        cubemap.id = rlLoadTextureCubemap(faces.data, size, faces.format, faces.mipmaps);
+        texCubemap.id = rlLoadTextureCubemap(imFaces.data, size, imFaces.format, imFaces.mipmaps);
 
-        if (cubemap.id != 0)
+        if (texCubemap.id != 0)
         {
-            cubemap.format = faces.format;
-            cubemap.mipmaps = faces.mipmaps;
+            texCubemap.format = imFaces.format;
+            texCubemap.mipmaps = imFaces.mipmaps;
         }
         else TRACELOG(LOG_WARNING, "IMAGE: Failed to load cubemap image");
 
-        UnloadImage(faces);
+        UnloadImage(imFaces);
     }
     else TRACELOG(LOG_WARNING, "IMAGE: Failed to detect cubemap image layout");
 
-    return cubemap;
+    return texCubemap;
 }
 
 // Load RGBA texture for rendering (framebuffer)
@@ -5316,7 +5475,7 @@ Color ColorFromHSV(float hue, float saturation, float value)
     k = (t < k)? t : k;
     k = (k < 1)? k : 1;
     k = (k > 0)? k : 0;
-    color.r = (unsigned char)((value - value*saturation*k)*255.0f);
+    color.r = (unsigned char)((value - value*saturation*k)*255.0f + 0.5f);
 
     // Green channel
     k = fmodf((3.0f + hue/60.0f), 6);
@@ -5324,7 +5483,7 @@ Color ColorFromHSV(float hue, float saturation, float value)
     k = (t < k)? t : k;
     k = (k < 1)? k : 1;
     k = (k > 0)? k : 0;
-    color.g = (unsigned char)((value - value*saturation*k)*255.0f);
+    color.g = (unsigned char)((value - value*saturation*k)*255.0f + 0.5f);
 
     // Blue channel
     k = fmodf((1.0f + hue/60.0f), 6);
@@ -5332,7 +5491,7 @@ Color ColorFromHSV(float hue, float saturation, float value)
     k = (t < k)? t : k;
     k = (k < 1)? k : 1;
     k = (k > 0)? k : 0;
-    color.b = (unsigned char)((value - value*saturation*k)*255.0f);
+    color.b = (unsigned char)((value - value*saturation*k)*255.0f + 0.5f);
 
     return color;
 }
@@ -5450,10 +5609,10 @@ Color ColorAlphaBlend(Color dst, Color src, Color tint)
     Color result = WHITE;
 
     // Apply color tint to source color
-    src.r = (unsigned char)(((unsigned int)src.r*((unsigned int)tint.r+1)) >> 8);
-    src.g = (unsigned char)(((unsigned int)src.g*((unsigned int)tint.g+1)) >> 8);
-    src.b = (unsigned char)(((unsigned int)src.b*((unsigned int)tint.b+1)) >> 8);
-    src.a = (unsigned char)(((unsigned int)src.a*((unsigned int)tint.a+1)) >> 8);
+    src.r = (unsigned char)(((unsigned int)src.r*((unsigned int)tint.r + 1)) >> 8);
+    src.g = (unsigned char)(((unsigned int)src.g*((unsigned int)tint.g + 1)) >> 8);
+    src.b = (unsigned char)(((unsigned int)src.b*((unsigned int)tint.b + 1)) >> 8);
+    src.a = (unsigned char)(((unsigned int)src.a*((unsigned int)tint.a + 1)) >> 8);
 
 //#define COLORALPHABLEND_FLOAT
 #define COLORALPHABLEND_INTEGERS
@@ -5472,15 +5631,14 @@ Color ColorAlphaBlend(Color dst, Color src, Color tint)
             result.b = (unsigned char)((((unsigned int)src.b*alpha*256 + (unsigned int)dst.b*(unsigned int)dst.a*(256 - alpha))/result.a) >> 8);
         }
     }
-#endif
-#if defined(COLORALPHABLEND_FLOAT)
+#elif defined(COLORALPHABLEND_FLOAT)
     if (src.a == 0) result = dst;
     else if (src.a == 255) result = src;
     else
     {
         Vector4 fdst = ColorNormalize(dst);
         Vector4 fsrc = ColorNormalize(src);
-        Vector4 ftint = ColorNormalize(tint);
+        //Vector4 ftint = ColorNormalize(tint);
         Vector4 fout = { 0 };
 
         fout.w = fsrc.w + fdst.w*(1.0f - fsrc.w);
@@ -5535,8 +5693,22 @@ Color GetPixelColor(const void *srcPtr, int format)
 
     switch (format)
     {
-        case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE: color = (Color){ ((unsigned char *)srcPtr)[0], ((unsigned char *)srcPtr)[0], ((unsigned char *)srcPtr)[0], 255 }; break;
-        case PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA: color = (Color){ ((unsigned char *)srcPtr)[0], ((unsigned char *)srcPtr)[0], ((unsigned char *)srcPtr)[0], ((unsigned char *)srcPtr)[1] }; break;
+        case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE:
+        {
+            color.r = ((unsigned char *)srcPtr)[0];
+            color.g = ((unsigned char *)srcPtr)[0];
+            color.b = ((unsigned char *)srcPtr)[0];
+            color.a = 255;
+
+        } break;
+        case PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA:
+        {
+            color.r = ((unsigned char *)srcPtr)[0];
+            color.g = ((unsigned char *)srcPtr)[0];
+            color.b = ((unsigned char *)srcPtr)[0];
+            color.a = ((unsigned char *)srcPtr)[1];
+
+        }; break;
         case PIXELFORMAT_UNCOMPRESSED_R5G6B5:
         {
             color.r = (unsigned char)((((unsigned short *)srcPtr)[0] >> 11)*255/31);
@@ -5561,8 +5733,22 @@ Color GetPixelColor(const void *srcPtr, int format)
             color.a = (unsigned char)((((unsigned short *)srcPtr)[0] & 0b0000000000001111)*255/15);
 
         } break;
-        case PIXELFORMAT_UNCOMPRESSED_R8G8B8A8: color = (Color){ ((unsigned char *)srcPtr)[0], ((unsigned char *)srcPtr)[1], ((unsigned char *)srcPtr)[2], ((unsigned char *)srcPtr)[3] }; break;
-        case PIXELFORMAT_UNCOMPRESSED_R8G8B8: color = (Color){ ((unsigned char *)srcPtr)[0], ((unsigned char *)srcPtr)[1], ((unsigned char *)srcPtr)[2], 255 }; break;
+        case PIXELFORMAT_UNCOMPRESSED_R8G8B8A8:
+        {
+            color.r = ((unsigned char *)srcPtr)[0];
+            color.g = ((unsigned char *)srcPtr)[1];
+            color.b = ((unsigned char *)srcPtr)[2];
+            color.a = ((unsigned char *)srcPtr)[3];
+
+        } break;
+        case PIXELFORMAT_UNCOMPRESSED_R8G8B8:
+        {
+            color.r = ((unsigned char *)srcPtr)[0];
+            color.g = ((unsigned char *)srcPtr)[1];
+            color.b = ((unsigned char *)srcPtr)[2];
+            color.a = 255;
+
+        } break;
         case PIXELFORMAT_UNCOMPRESSED_R32:
         {
             // NOTE: Pixel normalized float value is converted to [0..255]
@@ -5674,7 +5860,7 @@ void SetPixelColor(void *dstPtr, Color color, int format)
         } break;
         case PIXELFORMAT_UNCOMPRESSED_R4G4B4A4:
         {
-            // NOTE: Calculate R5G5B5A1 equivalent color
+            // NOTE: Calculate R4G4B4A4 equivalent color
             Vector4 coln = { (float)color.r/255.0f, (float)color.g/255.0f, (float)color.b/255.0f, (float)color.a/255.0f };
 
             unsigned char r = (unsigned char)(round(coln.x*15.0f));
@@ -5700,71 +5886,74 @@ void SetPixelColor(void *dstPtr, Color color, int format)
             ((unsigned char *)dstPtr)[3] = color.a;
 
         } break;
+        case PIXELFORMAT_UNCOMPRESSED_R32:
+        {
+            // NOTE: Normalize color to float value [0.0f..1.0f]
+            Vector4 coln = { (float)color.r/255.0f, (float)color.g/255.0f, (float)color.b/255.0f, (float)color.a/255.0f };
+
+            ((float *)dstPtr)[0] = coln.x;
+
+        } break;
+        case PIXELFORMAT_UNCOMPRESSED_R32G32B32:
+        {
+            // NOTE: Normalize color to float value [0.0f..1.0f]
+            Vector4 coln = { (float)color.r/255.0f, (float)color.g/255.0f, (float)color.b/255.0f, (float)color.a/255.0f };
+
+            ((float *)dstPtr)[0] = coln.x;
+            ((float *)dstPtr)[1] = coln.y;
+            ((float *)dstPtr)[2] = coln.z;
+
+        } break;
+        case PIXELFORMAT_UNCOMPRESSED_R32G32B32A32:
+        {
+            // NOTE: Normalize color to float value [0.0f..1.0f]
+            Vector4 coln = { (float)color.r/255.0f, (float)color.g/255.0f, (float)color.b/255.0f, (float)color.a/255.0f };
+
+            ((float *)dstPtr)[0] = coln.x;
+            ((float *)dstPtr)[1] = coln.y;
+            ((float *)dstPtr)[2] = coln.z;
+            ((float *)dstPtr)[3] = coln.w;
+
+        } break;
+        case PIXELFORMAT_UNCOMPRESSED_R16:
+        {
+            // NOTE: Normalize color to float value [0.0f..1.0f]
+            Vector4 coln = { (float)color.r/255.0f, (float)color.g/255.0f, (float)color.b/255.0f, (float)color.a/255.0f };
+
+            ((unsigned short *)dstPtr)[0] = FloatToHalf(coln.x);
+
+        } break;
+        case PIXELFORMAT_UNCOMPRESSED_R16G16B16:
+        {
+            // NOTE: Normalize color to float value [0.0f..1.0f]
+            Vector4 coln = { (float)color.r/255.0f, (float)color.g/255.0f, (float)color.b/255.0f, (float)color.a/255.0f };
+
+            ((unsigned short *)dstPtr)[0] = FloatToHalf(coln.x);
+            ((unsigned short *)dstPtr)[1] = FloatToHalf(coln.y);
+            ((unsigned short *)dstPtr)[2] = FloatToHalf(coln.z);
+
+        } break;
+        case PIXELFORMAT_UNCOMPRESSED_R16G16B16A16:
+        {
+            // NOTE: Normalize color to float value [0.0f..1.0f]
+            Vector4 coln = { (float)color.r/255.0f, (float)color.g/255.0f, (float)color.b/255.0f, (float)color.a/255.0f };
+
+            ((unsigned short *)dstPtr)[0] = FloatToHalf(coln.x);
+            ((unsigned short *)dstPtr)[1] = FloatToHalf(coln.y);
+            ((unsigned short *)dstPtr)[2] = FloatToHalf(coln.z);
+            ((unsigned short *)dstPtr)[3] = FloatToHalf(coln.w);
+
+        } break;
         default: break;
     }
 }
 
 // Get pixel data size in bytes for certain format
 // NOTE: Size can be requested for Image or Texture data
+// WARNING: raylib pixel format enum must be aligned with rlgl pixel format
 int GetPixelDataSize(int width, int height, int format)
 {
-    int dataSize = 0;       // Size in bytes
-    int bpp = 0;            // Bits per pixel
-    
-    if ((width <= 0) || (height <= 0)) return dataSize;
-    
-    // TODO: Use rlGetPixelDataSize() directly instead of custom implementation?
-    // WARNING: raylib pixel format enum must be aligned with rlgl pixel format
-    //dataSize = rlGetPixelDataSize(width, height, format);
-
-    switch (format)
-    {
-        case PIXELFORMAT_UNCOMPRESSED_GRAYSCALE: bpp = 8; break;
-        case PIXELFORMAT_UNCOMPRESSED_GRAY_ALPHA:
-        case PIXELFORMAT_UNCOMPRESSED_R5G6B5:
-        case PIXELFORMAT_UNCOMPRESSED_R5G5B5A1:
-        case PIXELFORMAT_UNCOMPRESSED_R4G4B4A4: bpp = 16; break;
-        case PIXELFORMAT_UNCOMPRESSED_R8G8B8A8: bpp = 32; break;
-        case PIXELFORMAT_UNCOMPRESSED_R8G8B8: bpp = 24; break;
-        case PIXELFORMAT_UNCOMPRESSED_R32: bpp = 32; break;
-        case PIXELFORMAT_UNCOMPRESSED_R32G32B32: bpp = 32*3; break;
-        case PIXELFORMAT_UNCOMPRESSED_R32G32B32A32: bpp = 32*4; break;
-        case PIXELFORMAT_UNCOMPRESSED_R16: bpp = 16; break;
-        case PIXELFORMAT_UNCOMPRESSED_R16G16B16: bpp = 16*3; break;
-        case PIXELFORMAT_UNCOMPRESSED_R16G16B16A16: bpp = 16*4; break;
-        case PIXELFORMAT_COMPRESSED_DXT1_RGB:
-        case PIXELFORMAT_COMPRESSED_DXT1_RGBA:
-        case PIXELFORMAT_COMPRESSED_ETC1_RGB:
-        case PIXELFORMAT_COMPRESSED_ETC2_RGB:
-        case PIXELFORMAT_COMPRESSED_PVRT_RGB:
-        case PIXELFORMAT_COMPRESSED_PVRT_RGBA: bpp = 4; break;
-        case PIXELFORMAT_COMPRESSED_DXT3_RGBA:
-        case PIXELFORMAT_COMPRESSED_DXT5_RGBA:
-        case PIXELFORMAT_COMPRESSED_ETC2_EAC_RGBA:
-        case PIXELFORMAT_COMPRESSED_ASTC_4x4_RGBA: bpp = 8; break;
-        case PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA: bpp = 2; break;
-        default: break;
-    }
-
-    unsigned long long dataSizeBytes = ((unsigned long long)width*height*bpp) >> 3;  // Get size in bytes (dividing by 8)
-
-    if (dataSizeBytes < INT_MAX)
-    {
-        dataSize = (int)dataSizeBytes;
-
-        // Most compressed formats works on 4x4 blocks,
-        // if texture is smaller, minimum dataSize is 8 or 16
-        if ((width < 4) && (height < 4))
-        {
-            if ((format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) && (format < PIXELFORMAT_COMPRESSED_DXT3_RGBA)) dataSize = 8;
-            else if ((format >= PIXELFORMAT_COMPRESSED_DXT3_RGBA) && (format < PIXELFORMAT_COMPRESSED_ASTC_8x8_RGBA)) dataSize = 16;
-        }
-    }
-    else
-    {
-        // NOTE: In case required image data larger than 2GB, no memory allocated at all (NULL)
-        TRACELOG(LOG_WARNING, "Requested image size is larger than 2GB, it can not be allocated");
-    }
+    int dataSize = rlGetPixelDataSize(width, height, format);
 
     return dataSize;
 }
@@ -5817,7 +6006,7 @@ static unsigned short FloatToHalf(float x)
 // Get pixel data from image as Vector4 array (float normalized)
 static Vector4 *LoadImageDataNormalized(Image image)
 {
-    Vector4 *pixels = (Vector4 *)RL_MALLOC(image.width*image.height*sizeof(Vector4));
+    Vector4 *pixels = (Vector4 *)RL_CALLOC(image.width*image.height, sizeof(Vector4));
 
     if (image.format >= PIXELFORMAT_COMPRESSED_DXT1_RGB) TRACELOG(LOG_WARNING, "IMAGE: Pixel data retrieval not supported for compressed image formats");
     else

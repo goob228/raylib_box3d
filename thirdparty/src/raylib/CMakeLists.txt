@@ -1,7 +1,7 @@
 # Setup the project and settings
 project(raylib C)
-set(PROJECT_VERSION 6.0.0)
-set(API_VERSION 600)
+set(PROJECT_VERSION 6.2.0)
+set(API_VERSION 620)
 
 include(GNUInstallDirs)
 include(JoinPaths)
@@ -112,6 +112,10 @@ target_link_libraries(raylib PUBLIC ${LIBS_PUBLIC})
 if (NOT BUILD_SHARED_LIBS)
     set(raylib_install_private_libs ${LIBS_PRIVATE})
 
+    # SDL is handled through LIBS_PUBLIC and find_dependencies(), so
+    # we avoid having them privately.
+    list(REMOVE_ITEM raylib_install_private_libs SDL3::SDL3 SDL2::SDL2)
+
     if (NOT glfw3_FOUND)
         list(REMOVE_ITEM raylib_install_private_libs glfw)
 
@@ -165,6 +169,17 @@ if (PLATFORM STREQUAL "Desktop")
             )
 
             message(STATUS "X11 support enabled for raylib")
+        endif()
+
+        if (GLFW_BUILD_WAYLAND)
+            find_package(PkgConfig REQUIRED)
+            pkg_check_modules(WAYLAND REQUIRED wayland-client wayland-cursor wayland-egl xkbcommon)
+
+            target_compile_definitions(raylib PRIVATE _GLFW_WAYLAND)
+            target_include_directories(raylib PRIVATE ${WAYLAND_INCLUDE_DIRS})
+            target_link_libraries(raylib PRIVATE ${WAYLAND_LIBRARIES})
+
+            message(STATUS "Wayland support enabled for raylib")
         endif()
     endif()
 endif()

@@ -542,6 +542,11 @@ static mleaf_t		*r_viewleaf, *r_oldviewleaf;
 static int r_visframecount = 0;
 
 
+static Vector3 b3Vec3ToVector3(b3Vec3 vec)
+{
+    return (Vector3){vec.x, vec.y, vec.z};
+}
+
 void map_draw2(Drawable* drawable)
 {
 	//DrawModel(getModelResource(&self->modelres),(Vector3){0.0f, 0.0f, 0.0f}, 1.0f, WHITE);
@@ -571,9 +576,9 @@ void map_draw2(Drawable* drawable)
 	r_origin[1] = cameraP[1];
 	r_origin[2] = cameraP[2];
 
-	Vector3 fwd = Vector3Normalize(camdata->getForward(&camera));
+	Vector3 fwd = Vector3Normalize(b3Vec3ToVector3(camdata->getForward(&camera)));
 	Vector3 up = Vector3Normalize(camdata->cam.up);
-	Vector3 right = Vector3Normalize(camdata->getRight(&camera));
+	Vector3 right = Vector3Normalize(b3Vec3ToVector3(camdata->getRight(&camera)));
 	vpn[0] = -fwd.x;
 	vpn[1] = fwd.z;
 	vpn[2] = fwd.y;

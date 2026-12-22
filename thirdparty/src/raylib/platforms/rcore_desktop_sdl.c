@@ -21,7 +21,6 @@
 *
 *   DEPENDENCIES:
 *       - SDL 2 or SDL 3 (main library): Windowing and inputs management
-*       - gestures: Gestures system for touch-ready devices (or simulated from mouse inputs)
 *
 *
 *   LICENSE: zlib/libpng
@@ -115,6 +114,9 @@ typedef struct {
     // just in case, avoiding X11 specific types here
     unsigned long windowHandleX11;          // Underlying type for: XID, Window
 #endif
+#if defined(USING_VERSION_SDL3)
+    Vector2 mouseScale;                     // Scale from window coordinates to screen coordinates (FLAG_WINDOW_HIGHDPI on Windows and X11)
+#endif
 } PlatformData;
 
 //----------------------------------------------------------------------------------
@@ -123,6 +125,94 @@ typedef struct {
 extern CoreData CORE;                   // Global CORE state context
 
 static PlatformData platform = { 0 };   // Platform specific data
+
+#if defined(USING_VERSION_SDL3)
+// Get the size of one screen unit in SDL window coordinates
+// NOTE: SDL3 window coordinates are points on macOS and Wayland, where FLAG_WINDOW_HIGHDPI (SDL_WINDOW_HIGH_PIXEL_DENSITY)
+// gives a framebuffer larger than the window, and physical pixels on Windows and X11, where the framebuffer always matches
+// the window and SDL only reports a display scale; with FLAG_WINDOW_HIGHDPI screen units are logical pixels everywhere,
+// as PLATFORM_DESKTOP_GLFW does, so on Windows and X11 one screen unit is the display scale in window coordinates
+static float GetWindowCoordScaleSDL3(void)
+{
+    float coordScale = 1.0f;
+
+    if (FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_HIGHDPI))
+    {
+        int windowWidth = 0;
+        int windowHeight = 0;
+        int pixelWidth = 0;
+        int pixelHeight = 0;
+        SDL_GetWindowSize(platform.window, &windowWidth, &windowHeight);
+        SDL_GetWindowSizeInPixels(platform.window, &pixelWidth, &pixelHeight);
+
+        // NOTE: Not computed as display scale/pixel density: on Wayland with fractional scaling the pixel size is rounded,
+        // so that ratio differs slightly from 1.0 although window coordinates are already logical
+        if ((windowWidth > 0) && (windowHeight > 0) && (windowWidth == pixelWidth) && (windowHeight == pixelHeight))
+        {
+            const float displayScale = SDL_GetWindowDisplayScale(platform.window);
+            if (displayScale > 0.0f) coordScale = displayScale;
+        }
+    }
+
+    return coordScale;
+}
+
+// Update screen size (logical size), render size (framebuffer size in pixels) and the scales between them and the window
+// NOTE: Drawing coordinates are screen units, scaled to the framebuffer pixels by screenScale; mouse coordinates arrive
+// in window coordinates, scaled to screen units by platform.mouseScale (see GetWindowCoordScaleSDL3())
+// Returns false if the window has no size (minimized), leaving previous values
+static bool UpdateWindowSizeSDL3(void)
+{
+    int windowWidth = 0;
+    int windowHeight = 0;
+    int renderWidth = 0;
+    int renderHeight = 0;
+    SDL_GetWindowSize(platform.window, &windowWidth, &windowHeight);
+    SDL_GetWindowSizeInPixels(platform.window, &renderWidth, &renderHeight);
+    if ((windowWidth <= 0) || (windowHeight <= 0) || (renderWidth <= 0) || (renderHeight <= 0)) return false;
+
+    const float coordScale = GetWindowCoordScaleSDL3();
+    int screenWidth = (int)roundf((float)windowWidth/coordScale);
+    int screenHeight = (int)roundf((float)windowHeight/coordScale);
+    if (screenWidth < 1) screenWidth = 1;
+    if (screenHeight < 1) screenHeight = 1;
+
+    // On fullscreen mode, strategy is ignoring high-dpi and use the framebuffer size, as PLATFORM_DESKTOP_GLFW does
+    // NOTE 1: Borderless windowed mode is considered a window, it keeps logical pixels
+    // NOTE 2: SDL window state is also checked because fullscreen can be entered asynchronously and
+    // it can be left by the user from the system (macOS), without updating FLAG_FULLSCREEN_MODE
+    if (FLAG_IS_SET(CORE.Window.flags, FLAG_FULLSCREEN_MODE) && FLAG_IS_SET(SDL_GetWindowFlags(platform.window), SDL_WINDOW_FULLSCREEN))
+    {
+        screenWidth = renderWidth;
+        screenHeight = renderHeight;
+    }
+
+    CORE.Window.screen.width = screenWidth;
+    CORE.Window.screen.height = screenHeight;
+    CORE.Window.render.width = renderWidth;
+    CORE.Window.render.height = renderHeight;
+    CORE.Window.currentFbo.width = renderWidth;
+    CORE.Window.currentFbo.height = renderHeight;
+    CORE.Window.screenScale = MatrixScale((float)renderWidth/(float)screenWidth, (float)renderHeight/(float)screenHeight, 1.0f);
+    platform.mouseScale = (Vector2){ (float)screenWidth/(float)windowWidth, (float)screenHeight/(float)windowHeight };
+
+    return true;
+}
+
+// Update window sizes and viewport, required when the window is resized or changes between fullscreen and borderless modes
+static void RefreshWindowSizeSDL3(void)
+{
+    if (UpdateWindowSizeSDL3())
+    {
+        SetupViewport(CORE.Window.render.width, CORE.Window.render.height);
+        CORE.Window.resizedLastFrame = true;
+
+    #if defined(GRAPHICS_API_OPENGL_SOFTWARE)
+        swResize(CORE.Window.render.width, CORE.Window.render.height);
+    #endif
+    }
+}
+#endif
 
 static const KeyboardKey mapScancodeToKey[SCANCODE_MAPPED_NUM] = {
     KEY_NULL,           // SDL_SCANCODE_UNKNOWN
@@ -331,7 +421,7 @@ Uint8 SDL_EventState(Uint32 type, int state)
     {
         case SDL_DISABLE: SDL_SetEventEnabled(type, false); break;
         case SDL_ENABLE: SDL_SetEventEnabled(type, true); break;
-        default: TRACELOG(LOG_WARNING, "SDL: Event state of unknow type");
+        default: TRACELOG(LOG_WARNING, "SDL: Event state of unknown type");
     }
 
     return stateBefore;
@@ -443,8 +533,8 @@ void *SDL_GetClipboardData(const char *mime_type, size_t *size)
 //----------------------------------------------------------------------------------
 // Module Internal Functions Declaration
 //----------------------------------------------------------------------------------
-int InitPlatform(void);                                      // Initialize platform (graphics, inputs and more)
-void ClosePlatform(void);                                    // Close platform
+int InitPlatform(void);         // Initialize platform (graphics, inputs and more)
+void ClosePlatform(void);       // Close platform
 
 static KeyboardKey ConvertScancodeToKey(SDL_Scancode sdlScancode);  // Help convert SDL scancodes to raylib key
 static int GetCodepointNextSDL(const char *text, int *codepointSize); // Get next codepoint in a byte sequence and bytes processed
@@ -486,6 +576,11 @@ void ToggleFullscreen(void)
         {
             SDL_SetWindowFullscreen(platform.window, SDL_WINDOW_FULLSCREEN);
             FLAG_SET(CORE.Window.flags, FLAG_FULLSCREEN_MODE);
+
+        #if defined(USING_VERSION_SDL3)
+            // NOTE: Both modes are the same for SDL3 (fullscreen desktop), no event is received when changing between them
+            RefreshWindowSizeSDL3();
+        #endif
         }
     }
     else TRACELOG(LOG_WARNING, "SDL: Failed to find selected monitor");
@@ -511,6 +606,12 @@ void ToggleBorderlessWindowed(void)
         {
             SDL_SetWindowFullscreen(platform.window, SDL_WINDOW_FULLSCREEN_DESKTOP);
             FLAG_SET(CORE.Window.flags, FLAG_BORDERLESS_WINDOWED_MODE);
+
+        #if defined(USING_VERSION_SDL3)
+            // NOTE: Both modes are the same for SDL3 (fullscreen desktop), no event is received when changing between them
+            FLAG_CLEAR(CORE.Window.flags, FLAG_FULLSCREEN_MODE);
+            RefreshWindowSizeSDL3();
+        #endif
         }
     }
     else TRACELOG(LOG_WARNING, "SDL: Failed to find selected monitor");
@@ -560,6 +661,11 @@ void SetWindowState(unsigned int flags)
         {
             SDL_SetWindowFullscreen(platform.window, SDL_WINDOW_FULLSCREEN);
             FLAG_SET(CORE.Window.flags, FLAG_FULLSCREEN_MODE);
+
+        #if defined(USING_VERSION_SDL3)
+            // NOTE: Both modes are the same for SDL3 (fullscreen desktop), no event is received when changing between them
+            RefreshWindowSizeSDL3();
+        #endif
         }
         else TRACELOG(LOG_WARNING, "SDL: Failed to find selected monitor");
     }
@@ -889,7 +995,13 @@ void SetWindowMonitor(int monitor)
 // Set window minimum dimensions (FLAG_WINDOW_RESIZABLE)
 void SetWindowMinSize(int width, int height)
 {
+#if defined(USING_VERSION_SDL3)
+    // NOTE: Screen units to window coordinates, they differ with FLAG_WINDOW_HIGHDPI on Windows and X11
+    const float coordScale = GetWindowCoordScaleSDL3();
+    SDL_SetWindowMinimumSize(platform.window, (int)roundf((float)width*coordScale), (int)roundf((float)height*coordScale));
+#else
     SDL_SetWindowMinimumSize(platform.window, width, height);
+#endif
 
     CORE.Window.screenMin.width = width;
     CORE.Window.screenMin.height = height;
@@ -898,7 +1010,13 @@ void SetWindowMinSize(int width, int height)
 // Set window maximum dimensions (FLAG_WINDOW_RESIZABLE)
 void SetWindowMaxSize(int width, int height)
 {
+#if defined(USING_VERSION_SDL3)
+    // NOTE: Screen units to window coordinates, they differ with FLAG_WINDOW_HIGHDPI on Windows and X11
+    const float coordScale = GetWindowCoordScaleSDL3();
+    SDL_SetWindowMaximumSize(platform.window, (int)roundf((float)width*coordScale), (int)roundf((float)height*coordScale));
+#else
     SDL_SetWindowMaximumSize(platform.window, width, height);
+#endif
 
     CORE.Window.screenMax.width = width;
     CORE.Window.screenMax.height = height;
@@ -907,7 +1025,13 @@ void SetWindowMaxSize(int width, int height)
 // Set window dimensions
 void SetWindowSize(int width, int height)
 {
+#if defined(USING_VERSION_SDL3)
+    // NOTE: Screen units to window coordinates, they differ with FLAG_WINDOW_HIGHDPI on Windows and X11
+    const float coordScale = GetWindowCoordScaleSDL3();
+    SDL_SetWindowSize(platform.window, (int)roundf((float)width*coordScale), (int)roundf((float)height*coordScale));
+#else
     SDL_SetWindowSize(platform.window, width, height);
+#endif
 
     CORE.Window.screen.width = width;
     CORE.Window.screen.height = height;
@@ -1200,27 +1324,37 @@ const char *GetClipboardText(void)
     return buffer;
 }
 
+// Set clipboard image content
+bool SetClipboardImage(Image image)
+{
+    bool result = false;
+
+    // TODO: bool SDL_SetClipboardData(SDL_ClipboardDataCallback callback, SDL_ClipboardCleanupCallback cleanup, void *userdata, const char *const *mime_types, size_t num_mime_types);
+
+    return result;
+}
+
 // Get clipboard image
 Image GetClipboardImage(void)
 {
     Image image = { 0 };
 
-#if SUPPORT_CLIPBOARD_IMAGE
 #if !SUPPORT_MODULE_RTEXTURES
-    TRACELOG(LOG_WARNING, "Enabling SUPPORT_CLIPBOARD_IMAGE requires SUPPORT_MODULE_RTEXTURES to work properly");
+    TRACELOG(LOG_WARNING, "Clipboard image requires SUPPORT_MODULE_RTEXTURES to work");
     return image;
 #endif
 
 // It's nice to have support Bitmap on Linux as well, but not as necessary as Windows
 #if !SUPPORT_FILEFORMAT_BMP && defined(_WIN32)
-    TRACELOG(LOG_WARNING, "WARNING: Enabling SUPPORT_CLIPBOARD_IMAGE requires SUPPORT_FILEFORMAT_BMP, specially on Windows");
+    TRACELOG(LOG_WARNING, "Clipboard image requires SUPPORT_FILEFORMAT_BMP on Windows");
     return image;
 #endif
 
 // From what I've tested applications on Wayland saves images on clipboard as PNG
 #if (!SUPPORT_FILEFORMAT_PNG || !SUPPORT_FILEFORMAT_JPG) && !defined(_WIN32)
-    TRACELOG(LOG_WARNING, "WARNING: Getting image from the clipboard might not work without SUPPORT_FILEFORMAT_PNG or SUPPORT_FILEFORMAT_JPG");
+    TRACELOG(LOG_WARNING, "Clipboard image might require SUPPORT_FILEFORMAT_PNG or SUPPORT_FILEFORMAT_JPG");
 #endif
+
     // Let's hope compiler put these arrays in static memory
     const char *imageFormats[] = {
         "image/bmp",
@@ -1228,6 +1362,7 @@ Image GetClipboardImage(void)
         "image/jpg",
         "image/tiff",
     };
+
     const char *imageExtensions[] = {
         ".bmp",
         ".png",
@@ -1236,7 +1371,7 @@ Image GetClipboardImage(void)
     };
 
     size_t dataSize = 0;
-    void  *fileData = NULL;
+    void *fileData = NULL;
 
     for (int i = 0; i < SDL_arraysize(imageFormats); i++)
     {
@@ -1245,19 +1380,17 @@ Image GetClipboardImage(void)
         if (fileData)
         {
             image = LoadImageFromMemory(imageExtensions[i], fileData, (int)dataSize);
-
             SDL_free(fileData);
 
             if (IsImageValid(image))
             {
-                TRACELOG(LOG_INFO, "Clipboard: Got image from clipboard successfully: %s", imageExtensions[i]);
+                TRACELOG(LOG_INFO, "Clipboard image retrieved successfully (%s image data)", imageExtensions[i]);
                 return image;
             }
         }
     }
 
-    if (!IsImageValid(image)) TRACELOG(LOG_WARNING, "Clipboard: Couldn't get clipboard data. ERROR: %s", SDL_GetError());
-#endif // SUPPORT_CLIPBOARD_IMAGE
+    if (!IsImageValid(image)) TRACELOG(LOG_WARNING, "Clipboard image data can not be retrieved, ERROR: %s", SDL_GetError());
 
     return image;
 }
@@ -1393,7 +1526,12 @@ void SetGamepadVibration(int gamepad, float leftMotor, float rightMotor, float d
 // Set mouse position XY
 void SetMousePosition(int x, int y)
 {
+#if defined(USING_VERSION_SDL3)
+    // NOTE: Screen coordinates to window coordinates, they differ with FLAG_WINDOW_HIGHDPI on Windows and X11
+    SDL_WarpMouseInWindow(platform.window, (float)x/platform.mouseScale.x, (float)y/platform.mouseScale.y);
+#else
     SDL_WarpMouseInWindow(platform.window, x, y);
+#endif
 
     CORE.Input.Mouse.currentPosition = (Vector2){ (float)x, (float)y };
 }
@@ -1416,12 +1554,6 @@ const char *GetKeyName(int key)
 // Register all input events
 void PollInputEvents(void)
 {
-#if SUPPORT_GESTURES_SYSTEM
-    // NOTE: Gestures update must be called every frame to reset gestures correctly
-    // because ProcessGestureEvent() is called on an event, not every frame
-    UpdateGestures();
-#endif
-
     // Reset keys/chars pressed registered
     CORE.Input.Keyboard.keyPressedQueueCount = 0;
     CORE.Input.Keyboard.charPressedQueueCount = 0;
@@ -1455,11 +1587,11 @@ void PollInputEvents(void)
     // Register previous touch states
     for (int i = 0; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.previousTouchState[i] = CORE.Input.Touch.currentTouchState[i];
 
-    // Map touch position to mouse position for convenience
-    if (CORE.Input.Touch.pointCount == 0) CORE.Input.Touch.position[0] = CORE.Input.Mouse.currentPosition;
+    // Register previous touch positions
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.previousPosition[i] = CORE.Input.Touch.currentPosition[i];
 
-    int touchAction = -1;       // 0-TOUCH_ACTION_UP, 1-TOUCH_ACTION_DOWN, 2-TOUCH_ACTION_MOVE
-    bool realTouch = false;     // Flag to differentiate real touch gestures from mouse ones
+    // Map touch position to mouse position for convenience
+    if (CORE.Input.Touch.pointCount == 0) CORE.Input.Touch.currentPosition[0] = CORE.Input.Mouse.currentPosition;
 
     // Register previous keys states
     // NOTE: Android supports up to 260 keys
@@ -1479,6 +1611,7 @@ void PollInputEvents(void)
     //for (int i = 0; i < 256; i++) CORE.Input.Keyboard.currentKeyState[i] = keys[i];
 
     CORE.Window.resizedLastFrame = false;
+    CORE.Window.shouldClose = false;
 
     if ((CORE.Window.eventWaiting) || (FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_MINIMIZED) && !FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_ALWAYS_RUN)))
     {
@@ -1540,6 +1673,16 @@ void PollInputEvents(void)
             #endif
                     case SDL_WINDOWEVENT_RESIZED:
                     case SDL_WINDOWEVENT_SIZE_CHANGED:
+                    #if defined(USING_VERSION_SDL3)
+                    case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                    case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+                    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                    {
+                        // SDL3 reports the new window size in points (SDL_EVENT_WINDOW_RESIZED) and in pixels
+                        // (SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) as separate events: both sizes are read again from the window
+                        RefreshWindowSizeSDL3();
+                    } break;
+                    #else
                     {
                         const int width = event.window.data1;
                         const int height = event.window.data2;
@@ -1581,6 +1724,7 @@ void PollInputEvents(void)
                         swResize(width, height);
                         #endif
                     } break;
+                    #endif
 
                     case SDL_WINDOWEVENT_ENTER: CORE.Input.Mouse.cursorOnScreen = true; break;
                     case SDL_WINDOWEVENT_LEAVE: CORE.Input.Mouse.cursorOnScreen = false; break;
@@ -1652,12 +1796,12 @@ void PollInputEvents(void)
                     }
 
                     CORE.Input.Keyboard.currentKeyState[key] = 1;
+
+                    // Check for registered exit key to request exit game loop on next iteration
+                    if ((key == CORE.Input.Keyboard.exitKey) && !event.key.repeat) CORE.Window.shouldClose = true;
                 }
 
                 if (event.key.repeat) CORE.Input.Keyboard.keyRepeatInFrame[key] = 1;
-
-                // Check for registered exit key to request exit game loop on next iteration
-                if (CORE.Input.Keyboard.currentKeyState[CORE.Input.Keyboard.exitKey]) CORE.Window.shouldClose = true;
 
             } break;
             case SDL_KEYUP:
@@ -1701,8 +1845,6 @@ void PollInputEvents(void)
 
                 CORE.Input.Mouse.currentButtonState[btn] = 1;
                 CORE.Input.Touch.currentTouchState[btn] = 1;
-
-                touchAction = 1;
             } break;
             case SDL_MOUSEBUTTONUP:
             {
@@ -1714,54 +1856,55 @@ void PollInputEvents(void)
 
                 CORE.Input.Mouse.currentButtonState[btn] = 0;
                 CORE.Input.Touch.currentTouchState[btn] = 0;
-
-                touchAction = 0;
             } break;
             case SDL_MOUSEWHEEL:
             {
 #if defined(USING_VERSION_SDL3)
-                CORE.Input.Mouse.currentWheelMove.x = event.wheel.x;
-                CORE.Input.Mouse.currentWheelMove.y = event.wheel.y;
+                CORE.Input.Mouse.currentWheelMove.x -= event.wheel.x;
+                CORE.Input.Mouse.currentWheelMove.y += event.wheel.y;
 #else
-                CORE.Input.Mouse.currentWheelMove.x = event.wheel.preciseX;
-                CORE.Input.Mouse.currentWheelMove.y = event.wheel.preciseY;
+                CORE.Input.Mouse.currentWheelMove.x -= event.wheel.preciseX;
+                CORE.Input.Mouse.currentWheelMove.y += event.wheel.preciseY;
 #endif
             } break;
             case SDL_MOUSEMOTION:
             {
+            #if defined(USING_VERSION_SDL3)
+                // NOTE: Window coordinates to screen coordinates, they differ with FLAG_WINDOW_HIGHDPI on Windows and X11
+                const Vector2 mouseScale = platform.mouseScale;
+            #else
+                const Vector2 mouseScale = { 1.0f, 1.0f };
+            #endif
                 if (CORE.Input.Mouse.cursorLocked)
                 {
-                    CORE.Input.Mouse.currentPosition.x += (float)event.motion.xrel;
-                    CORE.Input.Mouse.currentPosition.y += (float)event.motion.yrel;
+                    CORE.Input.Mouse.currentPosition.x += (float)event.motion.xrel*mouseScale.x;
+                    CORE.Input.Mouse.currentPosition.y += (float)event.motion.yrel*mouseScale.y;
                 }
                 else
                 {
-                    CORE.Input.Mouse.currentPosition.x = (float)event.motion.x;
-                    CORE.Input.Mouse.currentPosition.y = (float)event.motion.y;
+                    CORE.Input.Mouse.currentPosition.x = (float)event.motion.x*mouseScale.x;
+                    CORE.Input.Mouse.currentPosition.y = (float)event.motion.y*mouseScale.y;
                 }
 
-                CORE.Input.Touch.position[0] = CORE.Input.Mouse.currentPosition;
-                touchAction = 2;
+                CORE.Input.Touch.currentPosition[0] = CORE.Input.Mouse.currentPosition;
+                // NOTE: Movement is only registered while touch point is down, so it never overrides a release
+                if ((CORE.Input.Touch.currentTouchState[0] != 0) &&
+                    (Vector2Distance(CORE.Input.Touch.currentPosition[0], CORE.Input.Touch.previousPosition[0]) > 3.0f))
+                    CORE.Input.Touch.currentTouchState[0] = 2; // ACTION: MOVE
             } break;
 
             // Check Touch events
             case SDL_FINGERDOWN:
             {
                 UpdateTouchPointsSDL(event.tfinger);
-                touchAction = 1;
-                realTouch = true;
             } break;
             case SDL_FINGERUP:
             {
                 UpdateTouchPointsSDL(event.tfinger);
-                touchAction = 0;
-                realTouch = true;
             } break;
             case SDL_FINGERMOTION:
             {
                 UpdateTouchPointsSDL(event.tfinger);
-                touchAction = 2;
-                realTouch = true;
             } break;
 
             // Check Gamepad events
@@ -1955,36 +2098,6 @@ void PollInputEvents(void)
             } break;
             default: break;
         }
-
-#if SUPPORT_GESTURES_SYSTEM
-        if (touchAction > -1)
-        {
-            // Process mouse events as touches to be able to use mouse-gestures
-            GestureEvent gestureEvent = { 0 };
-
-            // Register touch actions
-            gestureEvent.touchAction = touchAction;
-
-            // Assign a pointer ID
-            gestureEvent.pointId[0] = 0;
-
-            // Register touch points count
-            gestureEvent.pointCount = 1;
-
-            // Register touch points position, only one point registered
-            if (touchAction == 2 || realTouch) gestureEvent.position[0] = CORE.Input.Touch.position[0];
-            else gestureEvent.position[0] = GetMousePosition();
-
-            // Normalize gestureEvent.position[0] for CORE.Window.screen.width and CORE.Window.screen.height
-            gestureEvent.position[0].x /= (float)GetScreenWidth();
-            gestureEvent.position[0].y /= (float)GetScreenHeight();
-
-            // Gesture data is sent to gestures-system for processing
-            ProcessGestureEvent(gestureEvent);
-
-            touchAction = -1;
-        }
-#endif
     }
     //-----------------------------------------------------------------------------
 }
@@ -2003,6 +2116,10 @@ int InitPlatform(void)
 
     // Initialize graphic device: display/window and graphic context
     //----------------------------------------------------------------------------
+#if defined(USING_VERSION_SDL3)
+    platform.mouseScale = (Vector2){ 1.0f, 1.0f };
+#endif
+
     unsigned int flags = 0;
     FLAG_SET(flags, SDL_WINDOW_SHOWN);
     FLAG_SET(flags, SDL_WINDOW_INPUT_FOCUS);
@@ -2109,10 +2226,25 @@ int InitPlatform(void)
         CORE.Window.display.width = displayMode.w;
         CORE.Window.display.height = displayMode.h;
 
-        CORE.Window.render.width = CORE.Window.screen.width;
-        CORE.Window.render.height = CORE.Window.screen.height;
-        CORE.Window.currentFbo.width = CORE.Window.render.width;
-        CORE.Window.currentFbo.height = CORE.Window.render.height;
+#if defined(USING_VERSION_SDL3)
+        // NOTE: With FLAG_WINDOW_HIGHDPI the requested size is in logical pixels, but on Windows and X11 the window was
+        // created with that size in physical pixels: it is enlarged by the display scale, as PLATFORM_DESKTOP_GLFW does
+        const float coordScale = GetWindowCoordScaleSDL3();
+        if ((coordScale != 1.0f) && !FLAG_IS_SET(CORE.Window.flags, FLAG_FULLSCREEN_MODE) && !FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_MAXIMIZED))
+        {
+            SDL_SetWindowSize(platform.window, (int)roundf((float)CORE.Window.screen.width*coordScale), (int)roundf((float)CORE.Window.screen.height*coordScale));
+            SDL_SyncWindow(platform.window);
+        }
+
+        // NOTE: The viewport is set up by InitWindow() once rlgl is initialized, with the render size read here
+        if (!UpdateWindowSizeSDL3())
+#endif
+        {
+            CORE.Window.render.width = CORE.Window.screen.width;
+            CORE.Window.render.height = CORE.Window.screen.height;
+            CORE.Window.currentFbo.width = CORE.Window.render.width;
+            CORE.Window.currentFbo.height = CORE.Window.render.height;
+        }
 
         TRACELOG(LOG_INFO, "DISPLAY: Device initialized successfully %s",
             FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_HIGHDPI)? "(HighDPI)" : "");
@@ -2181,7 +2313,7 @@ int InitPlatform(void)
 
     // Disable mouse events being interpreted as touch events
     // NOTE: This is wanted because there are SDL_FINGER* events available which provide unique data
-    // Due to the way PollInputEvents() and rgestures.h are currently implemented, setting this won't break SUPPORT_MOUSE_GESTURES
+
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
 
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
@@ -2219,8 +2351,10 @@ int InitPlatform(void)
 void ClosePlatform(void)
 {
     SDL_FreeCursor(platform.cursor); // Free cursor
+
     if (platform.glContext != NULL) SDL_GL_DeleteContext(platform.glContext); // Deinitialize OpenGL context
     SDL_DestroyWindow(platform.window);
+
     SDL_Quit(); // Deinitialize SDL internal global state
 }
 
@@ -2286,9 +2420,8 @@ static void UpdateTouchPointsSDL(SDL_TouchFingerEvent event)
     {
         SDL_Finger *finger = fingers[i];
         CORE.Input.Touch.pointId[i] = finger->id;
-        CORE.Input.Touch.position[i].x = finger->x*CORE.Window.screen.width;
-        CORE.Input.Touch.position[i].y = finger->y*CORE.Window.screen.height;
-        CORE.Input.Touch.currentTouchState[i] = 1;
+        CORE.Input.Touch.currentPosition[i].x = finger->x*CORE.Window.screen.width;
+        CORE.Input.Touch.currentPosition[i].y = finger->y*CORE.Window.screen.height;
     }
 
     SDL_free(fingers);
@@ -2301,11 +2434,18 @@ static void UpdateTouchPointsSDL(SDL_TouchFingerEvent event)
     {
         SDL_Finger *finger = SDL_GetTouchFinger(event.touchId, i);
         CORE.Input.Touch.pointId[i] = (int)finger->id;
-        CORE.Input.Touch.position[i].x = finger->x*CORE.Window.screen.width;
-        CORE.Input.Touch.position[i].y = finger->y*CORE.Window.screen.height;
-        CORE.Input.Touch.currentTouchState[i] = 1;
+        CORE.Input.Touch.currentPosition[i].x = finger->x*CORE.Window.screen.width;
+        CORE.Input.Touch.currentPosition[i].y = finger->y*CORE.Window.screen.height;
     }
 #endif
+
+    // Register touch points actions, movement only while touch point is down
+    for (int i = 0; i < CORE.Input.Touch.pointCount; i++)
+    {
+        if (CORE.Input.Touch.currentTouchState[i] == 0) CORE.Input.Touch.currentTouchState[i] = 1; // ACTION: DOWN
+        else if (Vector2Distance(CORE.Input.Touch.currentPosition[i], CORE.Input.Touch.previousPosition[i]) > 3.0f)
+            CORE.Input.Touch.currentTouchState[i] = 2; // ACTION: MOVE
+    }
 
     for (int i = CORE.Input.Touch.pointCount; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.currentTouchState[i] = 0;
 }

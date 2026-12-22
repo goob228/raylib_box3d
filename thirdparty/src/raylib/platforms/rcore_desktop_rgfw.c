@@ -21,7 +21,6 @@
 *
 *   DEPENDENCIES:
 *       - RGFW.h (main library): Windowing and inputs management
-*       - gestures: Gestures system for touch-ready devices (or simulated from mouse inputs)
 *
 *
 *   LICENSE: zlib/libpng
@@ -166,6 +165,17 @@ extern "C" {
 #if defined(__APPLE__)
     #undef Point
     #undef Size
+#endif
+
+#if defined(_WIN32)
+    #define WIN32_CLIPBOARD_IMPLEMENTATION
+    #define WINUSER_ALREADY_INCLUDED
+    #define WINBASE_ALREADY_INCLUDED
+    #define WINGDI_ALREADY_INCLUDED
+    #include "../external/win32_clipboard.h"
+#elif defined(__linux__) && defined(DRGFW_X11)
+    #include <X11/Xlib.h>
+    #include <X11/Xatom.h>
 #endif
 
 #include <stdbool.h>
@@ -457,7 +467,6 @@ static int mg_axisConvertTable[] = {
 };
 
 static KeyboardKey ConvertScancodeToKey(u32 keycode);
-void RemapMouseToTouch(int touchAction);
 
 // ---------------------------------------------------------------------------------
 // RGFW Callbacks (instead of the older polling)
@@ -576,7 +585,7 @@ static void RGFW_cb_windowresizefunc(const RGFW_event *e)
         if (platform.surfacePixels != NULL)
         {
             RL_FREE(platform.surfacePixels);
-            platform.surfacePixels = RL_MALLOC(platform.surfaceWidth*platform.surfaceHeight*4);
+            platform.surfacePixels = RL_CALLOC(platform.surfaceWidth*platform.surfaceHeight*4, 1);
         }
 
         if (platform.surface != NULL)
@@ -648,16 +657,10 @@ static void RGFW_cb_mousebuttonfunc(const RGFW_event *e)
     if (e->button.state){
         CORE.Input.Mouse.currentButtonState[btn - 1] = 1;
         CORE.Input.Touch.currentTouchState[btn - 1] = 1;
-
-        // simulate touch with the mouse
-        RemapMouseToTouch(1);
     } else
     {
         CORE.Input.Mouse.currentButtonState[btn - 1] = 0;
         CORE.Input.Touch.currentTouchState[btn - 1] = 0;
-
-        // simulate touch with the mouse
-        RemapMouseToTouch(0);
     }
 }
 static void RGFW_cb_mouserawmotionfunc(const RGFW_event *e)
@@ -685,8 +688,11 @@ static void RGFW_cb_mouserawmotionfunc(const RGFW_event *e)
     CORE.Input.Mouse.currentPosition.y += mouseY;
 
     // simulate touch with the mouse
-    CORE.Input.Touch.position[0] = CORE.Input.Mouse.currentPosition;
-    RemapMouseToTouch(2);
+    CORE.Input.Touch.currentPosition[0] = CORE.Input.Mouse.currentPosition;
+    // NOTE: Movement is only registered while touch point is down, so it never overrides a release
+    if ((CORE.Input.Touch.currentTouchState[0] != 0) &&
+        (Vector2Distance(CORE.Input.Touch.currentPosition[0], CORE.Input.Touch.previousPosition[0]) > 3.0f))
+        CORE.Input.Touch.currentTouchState[0] = 2; // ACTION: MOVE
 }
 static void RGFW_cb_mousemotionfunc(const RGFW_event *e)
 {
@@ -713,8 +719,11 @@ static void RGFW_cb_mousemotionfunc(const RGFW_event *e)
     CORE.Input.Mouse.currentPosition.y = mouseY;
 
     // simulate touch with the mouse
-    CORE.Input.Touch.position[0] = CORE.Input.Mouse.currentPosition;
-    RemapMouseToTouch(2);
+    CORE.Input.Touch.currentPosition[0] = CORE.Input.Mouse.currentPosition;
+    // NOTE: Movement is only registered while touch point is down, so it never overrides a release
+    if ((CORE.Input.Touch.currentTouchState[0] != 0) &&
+        (Vector2Distance(CORE.Input.Touch.currentPosition[0], CORE.Input.Touch.previousPosition[0]) > 3.0f))
+        CORE.Input.Touch.currentTouchState[0] = 2; // ACTION: MOVE
 }
 static void RGFW_cb_keyfunc(const RGFW_keyEvent* e)
 {
@@ -735,7 +744,7 @@ static void RGFW_cb_keyfunc(const RGFW_keyEvent* e)
 
         CORE.Input.Keyboard.currentKeyState[key] = 1;
 
-        if (CORE.Input.Keyboard.currentKeyState[CORE.Input.Keyboard.exitKey]) RGFW_window_setShouldClose(platform.window, true);
+        if ((key == CORE.Input.Keyboard.exitKey) && !e->repeat) RGFW_window_setShouldClose(platform.window, true);
     }
     else
     {
@@ -1244,34 +1253,41 @@ const char *GetMonitorName(int monitor)
 // Get window position XY on monitor
 Vector2 GetWindowPosition(void)
 {
-    if (platform.window == NULL)
+    Vector2 position = { 0 };
+
+    if (platform.window != NULL)
     {
-        return (Vector2){ 0.0f, 0.0f };
+        int result = RGFW_window_getPosition(platform.window, &platform.window->x, &platform.window->y);
+
+        if (result != 0)
+        {
+            position.x = (float)platform.window->x;
+            position.y = (float)platform.window->y;
+        }
     }
 
-    if (RGFW_window_getPosition(platform.window, &platform.window->x, &platform.window->y)) {
-        return (Vector2){ (float)platform.window->x, (float)platform.window->y };
-    }
-
-    return (Vector2){ 0.0f, 0.0f };
+    return position;
 }
 
 // Get window scale DPI factor for current monitor
 Vector2 GetWindowScaleDPI(void)
 {
+    Vector2 scaleDPI = { 0 };
     RGFW_monitor *monitor = NULL;
 
     if (platform.window) monitor = RGFW_window_getMonitor(platform.window);
     else monitor = RGFW_getPrimaryMonitor();
 
-    #if defined(__APPLE__)
-        // Apple does < 1.0f scaling, example: 0.66f, 0.5f
-        // it needs to be convert to be consistent
-        return (Vector2){ 1.0f/monitor->scaleX, 1.0f/monitor->scaleX };
-    #else
-        // Linux and Windows do >= 1.0f scaling, example: 1.0f, 1.25f, 2.0f
-        return (Vector2){ monitor->scaleX, monitor->scaleX };
-    #endif
+#if defined(__APPLE__)
+    // Apple does < 1.0f scaling, example: 0.66f, 0.5f
+    // it needs to be convert to be consistent
+    scaleDPI = (Vector2){ 1.0f/monitor->scaleX, 1.0f/monitor->scaleX };
+#else
+    // Linux and Windows do >= 1.0f scaling, example: 1.0f, 1.25f, 2.0f
+    scaleDPI = (Vector2){ monitor->scaleX, monitor->scaleX };
+#endif
+
+    return scaleDPI;
 }
 
 // Get monitor pixel ratio
@@ -1300,27 +1316,17 @@ const char *GetClipboardText(void)
     return RGFW_readClipboard(NULL);
 }
 
-#if SUPPORT_CLIPBOARD_IMAGE
-#if defined(_WIN32)
-    #define WIN32_CLIPBOARD_IMPLEMENTATION
-    #define WINUSER_ALREADY_INCLUDED
-    #define WINBASE_ALREADY_INCLUDED
-    #define WINGDI_ALREADY_INCLUDED
-    #include "../external/win32_clipboard.h"
-#elif defined(__linux__) && defined(DRGFW_X11)
-    #include <X11/Xlib.h>
-    #include <X11/Xatom.h>
-#endif
-#endif
-
 // Get clipboard image
 Image GetClipboardImage(void)
 {
     Image image = { 0 };
 
-#if SUPPORT_CLIPBOARD_IMAGE && SUPPORT_MODULE_RTEXTURES
-#if defined(_WIN32)
+#if !SUPPORT_MODULE_RTEXTURES
+    TRACELOG(LOG_WARNING, "Clipboard image requires SUPPORT_MODULE_RTEXTURES to work");
+    return image;
+#endif
 
+#if defined(_WIN32)
     unsigned int dataSize = 0;
     void *fileData = NULL;
 
@@ -1332,12 +1338,9 @@ Image GetClipboardImage(void)
     else
     {
         image = LoadImageFromMemory(".bmp", (const unsigned char *)fileData, (int)dataSize);
-
         RL_FREE(fileData);
     }
-
 #elif defined(__linux__) && defined(DRGFW_X11)
-
     // REF: https://github.com/ColleagueRiley/Clipboard-Copy-Paste/blob/main/x11.c
     Display *dpy = XOpenDisplay(NULL);
     if (!dpy) return image;
@@ -1383,11 +1386,8 @@ Image GetClipboardImage(void)
     XDestroyWindow(dpy, win);
     XCloseDisplay(dpy);
 #else
-    TRACELOG(LOG_WARNING, "Clipboard image: PLATFORM_DESKTOP_RGFW doesn't implement GetClipboardImage() for this OS");
-#endif // _WIN32
-#else
-    TRACELOG(LOG_WARNING, "Clipboard image: SUPPORT_CLIPBOARD_IMAGE requires SUPPORT_MODULE_RTEXTURES to work properly");
-#endif // SUPPORT_CLIPBOARD_IMAGE
+    TRACELOG(LOG_WARNING, "Clipboard image not implemented on target platform");
+#endif
 
     return image;
 }
@@ -1550,12 +1550,6 @@ const char *GetKeyName(int key)
 // Register all input events
 void PollInputEvents(void)
 {
-#if SUPPORT_GESTURES_SYSTEM
-    // NOTE: Gestures update must be called every frame to reset gestures correctly
-    // because ProcessGestureEvent() is called on an event, not every frame
-    UpdateGestures();
-#endif
-
     // Reset keys/chars pressed registered
     CORE.Input.Keyboard.keyPressedQueueCount = 0;
     CORE.Input.Keyboard.charPressedQueueCount = 0;
@@ -1583,8 +1577,11 @@ void PollInputEvents(void)
     // Register previous touch states
     for (int i = 0; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.previousTouchState[i] = CORE.Input.Touch.currentTouchState[i];
 
+    // Register previous touch positions
+    for (int i = 0; i < MAX_TOUCH_POINTS; i++) CORE.Input.Touch.previousPosition[i] = CORE.Input.Touch.currentPosition[i];
+
     // Map touch position to mouse position for convenience
-    CORE.Input.Touch.position[0] = CORE.Input.Mouse.currentPosition;
+    CORE.Input.Touch.currentPosition[0] = CORE.Input.Mouse.currentPosition;
 
     // Register previous keys states
     // NOTE: Android supports up to 260 keys
@@ -1600,6 +1597,8 @@ void PollInputEvents(void)
     // Poll input events for current platform
     //-----------------------------------------------------------------------------
     CORE.Window.resizedLastFrame = false;
+    CORE.Window.shouldClose = false;
+    RGFW_window_setShouldClose(platform.window, false);
 
     CORE.Input.Mouse.previousPosition = CORE.Input.Mouse.currentPosition;
     if (RGFW_window_isCaptured(platform.window))
@@ -1651,7 +1650,8 @@ void PollInputEvents(void)
             {
                 int axis = mg_axisConvertTable[gamepad_event.axis];
 
-                switch (axis) {
+                switch (axis)
+                {
                     case GAMEPAD_AXIS_LEFT_X:
                     case GAMEPAD_AXIS_LEFT_Y:
                     case GAMEPAD_AXIS_RIGHT_X:
@@ -1852,7 +1852,8 @@ int InitPlatform(void)
     CORE.Window.currentFbo.height = CORE.Window.render.height;
 
     // adjust scale if using highdpi
-    if (FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_HIGHDPI)) {
+    if (FLAG_IS_SET(CORE.Window.flags, FLAG_WINDOW_HIGHDPI))
+    {
         Vector2 scaleDpi = GetWindowScaleDPI();
 
         #if defined(__APPLE__)
@@ -1885,13 +1886,7 @@ int InitPlatform(void)
 
         platform.surfaceWidth = CORE.Window.currentFbo.width;
         platform.surfaceHeight = CORE.Window.currentFbo.height;
-
-        platform.surfacePixels = RL_MALLOC(platform.surfaceWidth*platform.surfaceHeight*4);
-        if (platform.surfacePixels == NULL)
-        {
-            TRACELOG(LOG_FATAL, "PLATFORM: Failed to initialize software pixel buffer");
-            return -1;
-        }
+        platform.surfacePixels = RL_CALLOC(platform.surfaceWidth*platform.surfaceHeight*4, 1);
 
         platform.surface = RGFW_window_createSurface(platform.window, platform.surfacePixels, platform.surfaceWidth, platform.surfaceHeight, RGFW_formatBGRA8);
 
@@ -2020,20 +2015,13 @@ int InitPlatform(void)
 // Close platform
 void ClosePlatform(void)
 {
-    mg_gamepads_free(&platform.minigamepad);
+    mg_gamepads_free(&platform.minigamepad); // Clear gamepad data
     RGFW_window_close(platform.window);
 
-    #if defined(GRAPHICS_API_OPENGL_SOFTWARE)
-        if (platform.surfacePixels != NULL)
-        {
-            RL_FREE(platform.surfacePixels);
-        }
-
-        if (platform.surface != NULL)
-        {
-            RGFW_surface_free(platform.surface);
-        }
-    #endif
+#if defined(GRAPHICS_API_OPENGL_SOFTWARE)
+    if (platform.surfacePixels != NULL) RL_FREE(platform.surfacePixels);
+    if (platform.surface != NULL) RGFW_surface_free(platform.surface);
+#endif
 }
 
 // Keycode mapping
@@ -2042,37 +2030,6 @@ static KeyboardKey ConvertScancodeToKey(u32 keycode)
     if (keycode > sizeof(RGFW_keyConvertTable)/sizeof(unsigned short)) return KEY_NULL;
 
     return (KeyboardKey)RGFW_keyConvertTable[keycode];
-}
-
-// assign mouse to touches
-// 0-TOUCH_ACTION_UP, 1-TOUCH_ACTION_DOWN, 2-TOUCH_ACTION_MOVE
-void RemapMouseToTouch(int touchAction)
-{
-    #if SUPPORT_GESTURES_SYSTEM
-        if (touchAction < 0) return;
-
-        GestureEvent gestureEvent = { 0 };
-
-        // Register touch actions
-        gestureEvent.touchAction = touchAction;
-
-        // Assign a pointer ID
-        gestureEvent.pointId[0] = 0;
-
-        // Register touch points count
-        gestureEvent.pointCount = 1;
-
-        // Register touch points position, only one point registered
-        if (touchAction == 2 /*|| realTouch*/) gestureEvent.position[0] = CORE.Input.Touch.position[0];
-        else gestureEvent.position[0] = GetMousePosition();
-
-        // Normalize gestureEvent.position[0] for CORE.Window.screen.width and CORE.Window.screen.height
-        gestureEvent.position[0].x /= (float)GetScreenWidth();
-        gestureEvent.position[0].y /= (float)GetScreenHeight();
-
-        // Gesture data is sent to gestures-system for processing
-        ProcessGestureEvent(gestureEvent);
-    #endif
 }
 
 // Helper functions for Time
