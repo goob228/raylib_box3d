@@ -30,7 +30,7 @@ void CharacterUpdate(ecs_iter_t *it)
     EventPtr *eventptrs = ecs_field(it, EventPtr, 4);
 
     for (int i = 0; i < it->count; i++) {
-        character_update2(p+i, pdatas+i, eventptrs+i, poses+i, rotes+i);
+        character_update(p+i, pdatas+i, eventptrs+i, poses+i, rotes+i);
     }
 }
 

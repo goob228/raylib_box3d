@@ -175,7 +175,7 @@ void SP_info_player_start()
 
 	CharacterData* chardata = ecs_get_mut(g_world, e, CharacterData);
 
-	character_create2(ob, chardata, posik, &camera);
+	character_create(ob, chardata, posik, &camera);
 
 	CameraData* camdata = (CameraData*)camera.data;
 

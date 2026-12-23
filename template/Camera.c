@@ -14,7 +14,7 @@
 extern EventHandler eventhandlers[5];
 
 
-extern Object camera;
+
 
 Vector3 gc_rotatedPos(Object* self, Vector3 pos)
 {

@@ -15,6 +15,8 @@ typedef enum {
 } Cam_type;
 
 
+extern Object camera;
+
 typedef struct
 {
 	void (*init)           (Object* self);
